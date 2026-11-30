@@ -217,7 +217,7 @@ export function emptyTotals() {
   return {
     hours: 0, loggedHours: 0, single: 0, multi: 0, sim: 0,
     xc: 0, nightUn: 0, nvg: 0, ifr: 0, imc: 0,
-    byType: {}, byTypeDuty: {}, byAircraftDuty: {},
+    byType: {}, byTypeDuty: {}, byAircraftDuty: {}, byAircraftCondition: {},
   };
 }
 
@@ -256,6 +256,12 @@ export function addTotals(a, b) {
       t.byAircraftDuty[id] ||= {};
       for (const [duty, value] of Object.entries(duties || {})) t.byAircraftDuty[id][duty] = addHours(t.byAircraftDuty[id][duty] || 0, num(value));
     }
+    for (const [id, conds] of Object.entries(src?.byAircraftCondition || {})) {
+      t.byAircraftCondition[id] ||= {};
+      for (const [key, value] of Object.entries(conds || {})) {
+        if (CONDS.some((c) => c.key === key)) t.byAircraftCondition[id][key] = addHours(t.byAircraftCondition[id][key] || 0, num(value));
+      }
+    }
   }
   return t;
 }
@@ -283,6 +289,9 @@ const DUTY_BLOCKS = [
   ['CP/PI', 25, 8], ['PC', 33, 8], ['MP', 41, 8], ['IP', 49, 8], ['SP', 57, 8],
 ];
 const SOLO_OPENING = [[65, 5], [66, 6]];
+// S1 แถว 23: ฐานคอลัมน์สภาพการบินต่อ 8 slot (0-based index ของ row array)
+// BQ=X-Country, BY=Night Un-aided, CG=NVG, CO=IFR, CW=IMC
+const CONDITION_OPENING = [['xc', 68], ['nightUn', 76], ['nvg', 84], ['ifr', 92], ['imc', 100]];
 
 // names = ชื่อหัวคอลัมน์ L3:S3 จากไฟล์; canonical key = aircraftId เมื่อรู้จัก
 export function parseOpening(row, names = AIRCRAFT, aircraftList = null) {
@@ -294,6 +303,16 @@ export function parseOpening(row, names = AIRCRAFT, aircraftList = null) {
   t.single = n(9); t.multi = n(10);
   names.forEach((a, i) => { if (a && i < 8 && n(11 + i)) t.byType[keyOf(a)] = n(11 + i); });
   t.xc = n(19); t.nightUn = n(20); t.nvg = n(21); t.ifr = n(22); t.imc = n(23);
+  for (const [key, start] of CONDITION_OPENING) {
+    for (let i = 0; i < 8; i++) {
+      const v = n(start + i);
+      if (!v || !names[i]) continue;
+      const a = idx.byName.get(upper(names[i]));
+      const k = a?.id || keyOf(names[i]);
+      t.byAircraftCondition[k] ||= {};
+      t.byAircraftCondition[k][key] = v;
+    }
+  }
   for (const [duty, start, count] of DUTY_BLOCKS) {
     for (let i = 0; i < count; i++) {
       const v = n(start + i);
@@ -522,6 +541,31 @@ export function sanitizeOpening(o, aircraftList = null) {
       t.byAircraftDuty[id] ||= {};
       t.byAircraftDuty[id][duty] = value;
     }
+  }
+
+  // สภาพการบินของยอดยกมาแยกตามแบบอากาศยาน (byAircraftCondition เป็นแหล่งความจริงเมื่อมี)
+  const condKeys = CONDS.map((c) => c.key);
+  for (const [rawId, rawConds] of Object.entries(o.byAircraftCondition && typeof o.byAircraftCondition === 'object' ? o.byAircraftCondition : {})) {
+    const a = idx.byId.get(String(rawId)) || idx.byName.get(upper(rawId));
+    const id = a?.id || upper(rawId);
+    if (String(rawId).length > 120) continue;
+    for (const [key, raw] of Object.entries(rawConds || {})) {
+      if (!condKeys.includes(key)) continue;
+      const value = num(raw);
+      if (value <= 0) continue;
+      if (!isValidHourIncrement(value)) { putIssue(`byAircraftCondition.${id}.${key}`, raw); continue; }
+      t.byAircraftCondition[id] ||= {};
+      t.byAircraftCondition[id][key] = value;
+    }
+  }
+  for (const c of CONDS) {
+    const sum = Object.values(t.byAircraftCondition).reduce((s, m) => addHours(s, num(m?.[c.key])), 0);
+    if (sum <= 0) continue;
+    const scalar = num(t[c.key]);
+    if (scalar > 0 && Math.abs(scalar - sum) > 1e-8 && !invalid.some((x) => x.code === 'OPENING_CONFLICT' && x.field === `byAircraftCondition.${c.key}`)) {
+      invalid.push({ code: 'OPENING_CONFLICT', field: `byAircraftCondition.${c.key}`, value: scalar, canonical: sum });
+    }
+    t[c.key] = sum;
   }
 
   for (const [rawKey, raw] of Object.entries(o.byType && typeof o.byType === 'object' ? o.byType : {})) {

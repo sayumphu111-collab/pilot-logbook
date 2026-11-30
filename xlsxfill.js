@@ -76,6 +76,10 @@ export function fillSheetXml(xml, values) {
 // T=X-Country U=Night Un-aided V=NVG W=IFR Training X=IMC
 // BN–BO=SOLO (สูตรคำนวณเอง) BP=หมายเหตุ
 const COND_COL = { xc: 'T', nightUn: 'U', nvg: 'V', ifr: 'W', imc: 'X' };
+// ฐานคอลัมน์สภาพการบินต่อ 1 slot ใน S1/S50 (ใช้ทั้งยอดยกมาและ Summary)
+// Summary I:M = NVG / Night Un-aided / X-Country / IFR / IMC
+const CONDITION_SHEET_BASE = { nvg: 'CG', nightUn: 'BY', xc: 'BQ', ifr: 'CO', imc: 'CW' };
+const CONDITION_SUMMARY_COL = { nvg: 'I', nightUn: 'J', xc: 'K', ifr: 'L', imc: 'M' };
 
 export function pageValues(page, aircraft = []) {
   const v = {};
@@ -131,7 +135,25 @@ export function openingValues(o, aircraft = null) {
     return byId ?? canonical ?? legacy ?? 0;
   };
   for (let i = 0; i < 8; i++) put(colLetters(colNum('L') + i), val(list[i]));
-  put('T', t.xc); put('U', t.nightUn); put('V', t.nvg); put('W', t.ifr); put('X', t.imc);
+  // สภาพการบิน: เขียนทั้งยอดรวม (T:X) และยอดแยกตาม slot (BQ/CG/BY/CO/CW + slot)
+  // → Summary ทั้งแถวรวมและแถวต่อแบบอากาศยานเห็นยอดยกมาเดียวกัน
+  for (const c of CONDS) {
+    const base = CONDITION_SHEET_BASE[c.key];
+    let perAircraftSum = 0;
+    for (let i = 0; i < 8; i++) {
+      const a = list[i];
+      const raw = a
+        ? (t.byAircraftCondition?.[a.id]?.[c.key]
+            ?? t.byTypeCondition?.[`${a.id}|${c.key}`]
+            ?? t.byTypeCondition?.[`${a.name}|${c.key}`]
+            ?? 0)
+        : 0;
+      const value = num(raw);
+      perAircraftSum = Math.round((perAircraftSum + value) * 10) / 10;
+      put(colLetters(colNum(base) + i), value);
+    }
+    put(COND_COL[c.key], t[c.key] != null ? t[c.key] : perAircraftSum);
+  }
   for (const [duty, start, count] of DUTY_BLOCKS) {
     for (let i = 0; i < count; i++) put(colLetters(colNum(start) + i), val(list[i], duty));
   }
@@ -209,12 +231,6 @@ export function renameSharedStrings(sst, slotNames) {
 const DUTY_FIRST_COL = { 'CP/PI': 'Z', PC: 'AH', MP: 'AP', IP: 'AX', SP: 'BF' };
 const DUTY_SUMMARY_COL = { SOLO: 'C', 'CP/PI': 'D', PC: 'E', MP: 'F', IP: 'G', SP: 'H' };
 const SOLO_SHEET_COL = { 5: 'BN', 6: 'BO' };
-// Summary I:M = NVG / Night Un-aided / X-Country / IFR / IMC
-// ฐานคอลัมน์ใน S50 ต่อ 1 slot (CG=NVG, BY=Un-Aided, BQ=X-Country, CO=IFR, CW=IMC)
-// ต้อง rebuild ตาม slot เดียวกับ duty/engine ไม่งั้น condition จะไปตกเครื่องอื่น
-const CONDITION_SUMMARY_COL = { nvg: 'I', nightUn: 'J', xc: 'K', ifr: 'L', imc: 'M' };
-const CONDITION_SHEET_BASE = { nvg: 'CG', nightUn: 'BY', xc: 'BQ', ifr: 'CO', imc: 'CW' };
-
 function dutySheetRef(duty, slotIndex) {
   if (duty === 'SOLO') {
     const col = SOLO_SHEET_COL[slotIndex];
