@@ -241,6 +241,12 @@ export function addFlight(t, f, idx = index) {
   if (a?.id) {
     t.byAircraftDuty[a.id] ||= {};
     t.byAircraftDuty[a.id][f.duty ?? ''] = addHours(t.byAircraftDuty[a.id][f.duty ?? ''] || 0, h);
+    // เก็บสภาพการบินต่อแบบอากาศยานด้วย (ยอดยกมา + เที่ยวบิน) เพื่อให้หน้าสรุป/Excel ตรงกัน
+    t.byAircraftCondition[a.id] ||= {};
+    for (const c of CONDS) {
+      const v = num(f[c.key]);
+      if (v > 0) t.byAircraftCondition[a.id][c.key] = addHours(t.byAircraftCondition[a.id][c.key] || 0, v);
+    }
   }
   return t;
 }
@@ -282,6 +288,21 @@ export function simDutyBreakdown(t, aircraftList = null) {
     out[duty] = addHours(out[duty] || 0, num(value));
   }
   return out;
+}
+
+// สรุปสภาพการบินแยกตามแบบอากาศยาน (ยอดยกมา + เที่ยวบิน) สำหรับแสดงในหน้าสรุป
+// ค่าที่ได้ตรงกับช่อง I:M ของ Summary ใน Excel (ต่อ slot ตามลำดับแบบอากาศยาน)
+export function conditionBreakdown(t, aircraftList = null) {
+  const idx = makeIndex(aircraftList || aircraftRecords);
+  const out = [];
+  for (const [key, conds] of Object.entries(t?.byAircraftCondition || {})) {
+    const a = idx.byId.get(String(key)) || idx.byName.get(upper(key));
+    const parts = CONDS.filter((c) => num(conds?.[c.key]) > 0)
+      .map((c) => ({ key: c.key, label: c.label, hours: num(conds[c.key]) }));
+    if (!parts.length) continue;
+    out.push({ id: a?.id || String(key), name: a?.name || String(key), parts });
+  }
+  return out.sort((x, y) => x.name.localeCompare(y.name));
 }
 
 // ยอดยกมาจาก "Total Last Page" ของ S1 แถว 23

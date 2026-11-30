@@ -556,6 +556,15 @@ function renderSummary() {
     ? `SIM ทั้งหมด ${L.fmt(t.sim)} ชม. แยกตามหน้าที่: ${simDuties.length ? simDuties.map((d) => `${d} ${L.fmt(simByDuty[d])}`).join(' · ') : 'ยังไม่มีข้อมูล'} — ไม่นำไปบวกกับชั่วโมงเครื่องจริง; เฉพาะ SP ${L.fmt(simRealHours)} ชม. รวมในชั่วโมงบินจริง/Excel (รวมยอดยกมาตั้งแต่เป็นนักเรียน)`
     : '';
 
+  // สภาพการบินแยกตามแบบอากาศยาน: แสดงเป็นหมายเหตุใต้ตารางเดิม (ไม่เพิ่มตารางใหม่)
+  // ข้อมูลมาจากยอดยกมา + เที่ยวบิน ตรงกับช่อง I:M ของ Excel Summary ต่อแบบอากาศยาน
+  const condBreakdown = L.conditionBreakdown(t);
+  const condNote = condBreakdown.length
+    ? `สภาพการบินตามแบบอากาศยาน (รวมยอดยกมา; ชม.): ${condBreakdown.map((x) => `${x.name} ${x.parts.map((p) => `${SHORT[p.key]} ${L.fmt(p.hours)}`).join(' · ')}`).join(' | ')}`
+    : (L.CONDS.some((c) => L.num(t[c.key]) > 0)
+      ? 'สภาพการบินตามแบบอากาศยาน: ยังไม่มีข้อมูลแยกตามแบบ (แสดงเฉพาะยอดรวมใน “ประเภทการบิน”)'
+      : '');
+
   const today = L.todayISO();
   const since = (days) => {
     const d = new Date();
@@ -575,7 +584,7 @@ function renderSummary() {
         <thead><tr><th>แบบ</th>${duties.map((d) => `<th>${d}</th>`).join('')}<th>รวม</th></tr></thead>
         <tbody>${rows || `<tr><td colspan="${duties.length + 2}" class="muted">ยังไม่มีข้อมูล</td></tr>`}</tbody>
         <tfoot><tr><td>รวม</td>${dutyTotals.map((v) => `<td><b>${v ? L.fmt(v) : '–'}</b></td>`).join('')}<td><b>${L.fmt(t.hours)}</b></td></tr></tfoot>
-      </table></div>${simNote ? `<p class="muted small" style="margin:8px 0 0">${esc(simNote)}</p>` : ''}</section>
+      </table></div>${simNote ? `<p class="muted small" style="margin:8px 0 0">${esc(simNote)}</p>` : ''}${condNote ? `<p class="muted small" style="margin:6px 0 0">${esc(condNote)}</p>` : ''}</section>
     <section class="card"><h2>ประเภทการบิน</h2><div class="stats">
       ${stat('Single engine', t.single)}${stat('Multi engine', t.multi)}
       ${stat('Simulator', t.sim)}${stat('X-Country', t.xc)}
