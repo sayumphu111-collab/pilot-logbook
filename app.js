@@ -556,14 +556,13 @@ function renderSummary() {
     ? `SIM ทั้งหมด ${L.fmt(t.sim)} ชม. แยกตามหน้าที่: ${simDuties.length ? simDuties.map((d) => `${d} ${L.fmt(simByDuty[d])}`).join(' · ') : 'ยังไม่มีข้อมูล'} — ไม่นำไปบวกกับชั่วโมงเครื่องจริง; เฉพาะ SP ${L.fmt(simRealHours)} ชม. รวมในชั่วโมงบินจริง/Excel (รวมยอดยกมาตั้งแต่เป็นนักเรียน)`
     : '';
 
-  // สภาพการบินแยกตามแบบอากาศยาน: แสดงเป็นหมายเหตุใต้ตารางเดิม (ไม่เพิ่มตารางใหม่)
+  // สภาพการบินแยกตามแบบอากาศยาน: แสดงเป็นตารางแยกต่างหาก (ตามคำขอ)
   // ข้อมูลมาจากยอดยกมา + เที่ยวบิน ตรงกับช่อง I:M ของ Excel Summary ต่อแบบอากาศยาน
   const condBreakdown = L.conditionBreakdown(t);
-  const condNote = condBreakdown.length
-    ? `สภาพการบินตามแบบอากาศยาน (รวมยอดยกมา; ชม.): ${condBreakdown.map((x) => `${x.name} ${x.parts.map((p) => `${SHORT[p.key]} ${L.fmt(p.hours)}`).join(' · ')}`).join(' | ')}`
-    : (L.CONDS.some((c) => L.num(t[c.key]) > 0)
-      ? 'สภาพการบินตามแบบอากาศยาน: ยังไม่มีข้อมูลแยกตามแบบ (แสดงเฉพาะยอดรวมใน “ประเภทการบิน”)'
-      : '');
+  const condVal = (x, key) => x.parts.find((p) => p.key === key)?.hours || 0;
+  const condRows = condBreakdown.map((x) => `<tr><td>${esc(x.name)}</td>${L.CONDS.map((c) => `<td>${cell(condVal(x, c.key))}</td>`).join('')}<td><b>${L.fmt(x.parts.reduce((s, p) => s + p.hours, 0))}</b></td></tr>`).join('');
+  const condFooter = L.CONDS.map((c) => condBreakdown.reduce((s, x) => s + condVal(x, c.key), 0));
+  const condColSpan = L.CONDS.length + 2;
 
   const today = L.todayISO();
   const since = (days) => {
@@ -584,7 +583,15 @@ function renderSummary() {
         <thead><tr><th>แบบ</th>${duties.map((d) => `<th>${d}</th>`).join('')}<th>รวม</th></tr></thead>
         <tbody>${rows || `<tr><td colspan="${duties.length + 2}" class="muted">ยังไม่มีข้อมูล</td></tr>`}</tbody>
         <tfoot><tr><td>รวม</td>${dutyTotals.map((v) => `<td><b>${v ? L.fmt(v) : '–'}</b></td>`).join('')}<td><b>${L.fmt(t.hours)}</b></td></tr></tfoot>
-      </table></div>${simNote ? `<p class="muted small" style="margin:8px 0 0">${esc(simNote)}</p>` : ''}${condNote ? `<p class="muted small" style="margin:6px 0 0">${esc(condNote)}</p>` : ''}</section>
+      </table></div>${simNote ? `<p class="muted small" style="margin:8px 0 0">${esc(simNote)}</p>` : ''}</section>
+    <section class="card"><h2>สภาพการบินตามแบบอากาศยาน</h2>
+      <div class="scroll"><table>
+        <thead><tr><th>แบบ</th>${L.CONDS.map((c) => `<th>${SHORT[c.key]}</th>`).join('')}<th>รวมสภาพ</th></tr></thead>
+        <tbody>${condRows || `<tr><td colspan="${condColSpan}" class="muted">ยังไม่มีข้อมูลสภาพการบินแยกตามแบบ</td></tr>`}</tbody>
+        ${condBreakdown.length ? `<tfoot><tr><td>รวม</td>${condFooter.map((v) => `<td><b>${v ? L.fmt(v) : '–'}</b></td>`).join('')}<td><b>${L.fmt(condFooter.reduce((s, v) => s + v, 0))}</b></td></tr></tfoot>` : ''}
+      </table></div>
+      <p class="muted small" style="margin:8px 0 0">รวมยอดยกมา + เที่ยวบิน; ตรงกับคอลัมน์ I:M และ slot เดียวกับหน้าที่ใน Excel Summary. เที่ยวบินหนึ่งมีได้หลายสภาพ จึงเวลา “รวมสภาพ” อาจมากกว่าชั่วโมงบิน</p>
+    </section>
     <section class="card"><h2>ประเภทการบิน</h2><div class="stats">
       ${stat('Single engine', t.single)}${stat('Multi engine', t.multi)}
       ${stat('Simulator', t.sim)}${stat('X-Country', t.xc)}
@@ -635,13 +642,26 @@ const GENERAL = [['hours', 'ชั่วโมงบินจริง'], ['sing
 function openOpeningDialog() {
   const o = state.opening || L.emptyTotals();
   const val = (v) => (v ? v : '');
+  // แบบที่อยู่ในยอดยกมาแต่ไม่ตรงรายการปัจจุบัน (เช่นนำเข้าแล้วไม่ได้เพิ่มแบบ) — โชว์ให้รู้ว่ายังเก็บอยู่
+  const knownIds = new Set(L.getAircraft().map((a) => a.id));
+  const hiddenKeys = new Set();
+  for (const src of [o.byAircraftDuty, o.byAircraftCondition, o.byType]) {
+    for (const k of Object.keys(src || {})) if (!knownIds.has(k)) hiddenKeys.add(k);
+  }
+  for (const k of Object.keys(o.byTypeDuty || {})) {
+    const ref = k.slice(0, k.lastIndexOf('|'));
+    if (!knownIds.has(ref)) hiddenKeys.add(ref);
+  }
+  const hiddenNote = hiddenKeys.size
+    ? `<p class="muted small" style="margin:6px 0 0">แบบอากาศยานในยอดยกมาที่ไม่ตรงกับรายการปัจจุบัน: ${[...hiddenKeys].map(esc).join(', ')} — ยังคงยอดไว้ แต่แก้ในตารางนี้ไม่ได้</p>`
+    : '';
   $('#opening-fields').innerHTML = `
     <div class="sect">ชั่วโมงสะสมตามแบบ × หน้าที่</div>
     <div class="scroll"><table><thead><tr><th>แบบ</th>${L.DUTIES.map((d) => `<th>${d}</th>`).join('')}</tr></thead>
     <tbody>${L.AIRCRAFT.map((ty) => { const a = L.aircraftByName(ty); return `<tr><td>${esc(ty)}</td>${L.DUTIES.map((d) => { const v = o.byTypeDuty?.[`${a?.id || ty}|${d}`] ?? o.byTypeDuty?.[`${ty}|${d}`] ?? o.byAircraftDuty?.[a?.id]?.[d]; return `<td><input type="number" step="0.1" min="0" inputmode="decimal" data-k="${esc(ty)}|${d}" value="${val(v)}" ${L.dutiesForAircraft(ty).includes(d) ? '' : 'disabled'}></td>`; }).join('')}</tr>`; }).join('')}</tbody></table></div>
     <div class="sect">สภาพการบินยกมาตามแบบอากาศยาน <span class="muted small">(กรอกตรงนี้ได้เลย ยอดรวมด้านล่างจะคำนวณให้)</span></div>
     <div class="scroll"><table><thead><tr><th>แบบ</th>${L.CONDS.map((c) => `<th>${SHORT[c.key] || c.label}</th>`).join('')}</tr></thead>
-    <tbody>${L.AIRCRAFT.map((ty) => { const a = L.aircraftByName(ty); const key = a?.id || ty; return `<tr><td>${esc(ty)}</td>${L.CONDS.map((c) => { const v = o.byAircraftCondition?.[key]?.[c.key] ?? o.byTypeCondition?.[`${key}|${c.key}`] ?? o.byTypeCondition?.[`${ty}|${c.key}`]; return `<td><input type="number" step="0.1" min="0" inputmode="decimal" data-c="${esc(ty)}|${c.key}" value="${val(v)}"></td>`; }).join('')}</tr>`; }).join('')}</tbody></table></div>
+    <tbody>${L.AIRCRAFT.map((ty) => { const a = L.aircraftByName(ty); const key = a?.id || ty; return `<tr><td>${esc(ty)}</td>${L.CONDS.map((c) => { const v = o.byAircraftCondition?.[key]?.[c.key] ?? o.byTypeCondition?.[`${key}|${c.key}`] ?? o.byTypeCondition?.[`${ty}|${c.key}`]; return `<td><input type="number" step="0.1" min="0" inputmode="decimal" data-c="${esc(ty)}|${c.key}" value="${val(v)}"></td>`; }).join('')}</tr>`; }).join('')}</tbody></table></div>${hiddenNote}
     <div class="sect">ยอดรวมอื่น ๆ <span class="muted small">(เว้นว่างให้คำนวณอัตโนมัติ: รวม/Single/Multi; สภาพการบินคำนวณจากตารางด้านบนถ้ากรอก)</span></div>
     <div class="grid2">${GENERAL.map(([k, label]) => `<label>${label}<input type="number" step="0.1" min="0" inputmode="decimal" data-g="${k}" value="${val(o[k])}"></label>`).join('')}</div>`;
   $('#dlg-opening').returnValue = '';
@@ -652,49 +672,27 @@ function saveOpeningFromDialog() {
   const inputs = [...document.querySelectorAll('#opening-fields input:not(:disabled)')];
   const invalid = inputs.find((inp) => inp.value !== '' && !L.isValidHourIncrement(L.num(inp.value), { allowZero: true }));
   if (invalid) { toast('ยอดยกมาต้องใช้ทศนิยม 1 ตำแหน่ง เช่น 12.3 ชั่วโมง', 5000); invalid.focus(); return; }
-  const t = L.emptyTotals();
-  let simReal = 0;
+
+  const edits = { duties: [], conditions: [], general: {} };
+  // รวมช่อง disabled ด้วย เพราะตารางยังโชว์ค่าอยู่ → ต้องคงไว้ไม่ให้หายตอนบันทึก
   for (const inp of document.querySelectorAll('#opening-fields [data-k]')) {
-    if (inp.disabled) continue;
     const v = L.num(inp.value);
     if (!v) continue;
     const [ty, duty] = inp.dataset.k.split('|');
     const aircraft = L.aircraftByName(ty);
-    const key = aircraft?.id || ty;
-    t.byTypeDuty[`${key}|${duty}`] = v;
-    t.byType[key] = Math.round(((t.byType[key] || 0) + v) * 10) / 10;
-    if (aircraft) { t.byAircraftDuty[aircraft.id] ||= {}; t.byAircraftDuty[aircraft.id][duty] = v; }
-    if (aircraft?.kind === 'sim' && duty === 'SP') simReal = Math.round((simReal + v) * 10) / 10;
+    edits.duties.push({ id: aircraft?.id || ty, duty, hours: v });
   }
-  // สภาพการบินยกมาแยกตามแบบอากาศยาน → รวมเป็นยอดรวมอัตโนมัติ (ถ้ากรอก)
-  const condSums = Object.fromEntries(L.CONDS.map((c) => [c.key, 0]));
   for (const inp of document.querySelectorAll('#opening-fields [data-c]')) {
     const v = L.num(inp.value);
     if (!v) continue;
     const [ty, key] = inp.dataset.c.split('|');
     const aircraft = L.aircraftByName(ty);
-    const id = aircraft?.id || ty;
-    t.byAircraftCondition[id] ||= {};
-    t.byAircraftCondition[id][key] = v;
-    condSums[key] = Math.round((condSums[key] + v) * 10) / 10;
+    edits.conditions.push({ id: aircraft?.id || ty, key, hours: v });
   }
-  for (const inp of document.querySelectorAll('#opening-fields [data-g]')) {
-    const k = inp.dataset.g;
-    // ถ้ามีการกรอกแยกตามแบบ ให้ยอดรวมคำนวณจากตาราง ไม่ใช้ค่าที่พิมพ์ค้างไว้
-    t[k] = condSums[k] > 0 ? condSums[k] : L.num(inp.value);
-  }
-  const sumTypes = Math.round(Object.values(t.byType).reduce((a, b) => a + b, 0) * 10) / 10;
-  t.sim = Object.entries(t.byType).reduce((sum, [k, v]) => L.aircraftById(k)?.kind === 'sim' ? Math.round((sum + v) * 10) / 10 : sum, 0);
-  const simNonSp = Math.max(0, Math.round((t.sim - simReal) * 10) / 10);
-  if (!t.hours) t.hours = Math.max(0, Math.round((sumTypes - simNonSp) * 10) / 10);
-  t.loggedHours = Math.round((t.hours + simNonSp) * 10) / 10;
-  if (!t.single && !t.multi) {
-    for (const [k, h] of Object.entries(t.byType)) {
-      const kind = L.aircraftById(k)?.kind;
-      if (kind === 'single') t.single = Math.round((t.single + h) * 10) / 10;
-      if (kind === 'multi') t.multi = Math.round((t.multi + h) * 10) / 10;
-    }
-  }
+  for (const inp of document.querySelectorAll('#opening-fields [data-g]')) edits.general[inp.dataset.g] = L.num(inp.value);
+
+  // merge กับข้อมูลเดิม → คงแบบที่ไม่โชว์ในตาราง / ยอดรวมที่มากกว่าตารางไว้
+  const t = L.mergeOpeningEdits(state.opening, edits, L.getAircraft());
   backend.saveOpening(t);
   toast('บันทึกยอดยกมาแล้ว');
 }

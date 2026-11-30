@@ -629,12 +629,99 @@ export function sanitizeOpening(o, aircraftList = null) {
   const simFromType = Object.entries(t.byType).reduce((s, [k, v]) => idx.byId.get(k)?.kind === 'sim' ? s + v : s, 0);
   if (simFromType > 0) t.sim = simFromType;
   else t.sim = Object.entries(t.byTypeDuty).reduce((s, [k, v]) => idx.byId.get(String(k).split('|')[0])?.kind === 'sim' ? s + v : s, 0);
+  // นำเข้า Excel แล้วช่อง Single/Multi ยอดยกมาว่าง → ให้คำนวณจากยอดตามแบบทันที
+  // ไม่ต้องรอผู้ใช้กดบันทึกในหน้าต่าง “แก้ไขยอดยกมา”
+  if (!t.single && !t.multi) {
+    for (const [id, value] of Object.entries(t.byType)) {
+      const kind = idx.byId.get(id)?.kind;
+      if (kind === 'single') t.single = addHours(t.single, value);
+      if (kind === 'multi') t.multi = addHours(t.multi, value);
+    }
+  }
   t.loggedHours = Math.max(t.loggedHours, Object.values(t.byType).reduce((s, v) => addHours(s, v), 0));
 
   if (invalid.length) t._dataIssues = invalid.filter((item, i, all) => all.findIndex((x) => x.code === item.code && x.field === item.field && JSON.stringify(x.value) === JSON.stringify(item.value)) === i);
   return t;
 }
 export const resolveOpening = (opening, aircraftList = null) => sanitizeOpening(opening, aircraftList);
+
+// รวมการแก้ไขจากหน้าต่าง “แก้ไขยอดยกมา” เข้ากับข้อมูลเดิม
+// - แบบอากาศยานที่ไม่มีในรายการปัจจุบัน (เช่นนำเข้าแล้วไม่ได้เพิ่มแบบ) ยังคงอยู่ ไม่หายตอนบันทึก
+// - ยอดรวมสภาพการบินที่มากกว่าผลรวมตารางที่เห็น (แบบที่ 9+) ไม่ถูกเขียนทับ
+export function mergeOpeningEdits(prev, edits, aircraftList = null) {
+  const list = aircraftList || aircraftRecords;
+  const idx = makeIndex(list);
+  const previous = sanitizeOpening(prev, list) || emptyTotals();
+  const known = new Set(list.map((a) => a.id));
+  const t = emptyTotals();
+  const round = (v) => Math.round(v * 10) / 10;
+
+  // คงข้อมูลของแบบที่ไม่โชว์ในตารางไว้ก่อน
+  for (const [id, duties] of Object.entries(previous.byAircraftDuty)) {
+    if (!known.has(id)) t.byAircraftDuty[id] = { ...duties };
+  }
+  for (const [key, value] of Object.entries(previous.byTypeDuty)) {
+    if (!known.has(key.slice(0, key.lastIndexOf('|')))) t.byTypeDuty[key] = value;
+  }
+  for (const [id, value] of Object.entries(previous.byType)) {
+    if (!known.has(id)) t.byType[id] = value;
+  }
+  for (const [id, conds] of Object.entries(previous.byAircraftCondition)) {
+    if (!known.has(id)) t.byAircraftCondition[id] = { ...conds };
+  }
+
+  // ยอดที่แก้ในตาราง (รวมช่องที่ disabled เพราะยังโชว์ค่าอยู่ → ต้องคงไว้)
+  for (const e of edits?.duties || []) {
+    const v = num(e.hours);
+    if (!e.id || !e.duty || v <= 0) continue;
+    t.byAircraftDuty[e.id] ||= {};
+    t.byAircraftDuty[e.id][e.duty] = addHours(t.byAircraftDuty[e.id][e.duty] || 0, v);
+  }
+  for (const [id, duties] of Object.entries(t.byAircraftDuty)) {
+    t.byType[id] = round(Object.values(duties).reduce((s, v) => addHours(s, num(v)), 0));
+    for (const [duty, value] of Object.entries(duties)) t.byTypeDuty[`${id}|${duty}`] = value;
+  }
+
+  const condSums = Object.fromEntries(CONDS.map((c) => [c.key, 0]));
+  const visiblePrev = Object.fromEntries(CONDS.map((c) => [c.key, 0]));
+  for (const [id, conds] of Object.entries(previous.byAircraftCondition)) {
+    if (!known.has(id)) continue;
+    for (const c of CONDS) visiblePrev[c.key] = addHours(visiblePrev[c.key], num(conds?.[c.key]));
+  }
+  const hiddenScalar = Object.fromEntries(CONDS.map((c) => [c.key, round(Math.max(0, num(previous[c.key]) - visiblePrev[c.key]))]));
+  for (const e of edits?.conditions || []) {
+    const v = num(e.hours);
+    if (!e.id || !CONDS.some((c) => c.key === e.key) || v <= 0) continue;
+    t.byAircraftCondition[e.id] ||= {};
+    t.byAircraftCondition[e.id][e.key] = addHours(t.byAircraftCondition[e.id][e.key] || 0, v);
+    condSums[e.key] = addHours(condSums[e.key], v);
+  }
+
+  const general = edits?.general || {};
+  for (const k of ['hours', 'loggedHours', 'single', 'multi']) t[k] = num(general[k]);
+  for (const c of CONDS) {
+    const input = num(general[c.key]);
+    t[c.key] = condSums[c.key] > 0
+      ? round(condSums[c.key] + hiddenScalar[c.key])
+      : Math.max(input, hiddenScalar[c.key]);
+  }
+
+  const sumTypes = round(Object.values(t.byType).reduce((s, v) => addHours(s, v), 0));
+  const simReal = round(Object.entries(t.byAircraftDuty).reduce((s, [id, duties]) =>
+    idx.byId.get(id)?.kind === 'sim' ? addHours(s, num(duties.SP)) : s, 0));
+  t.sim = round(Object.entries(t.byType).reduce((s, [id, v]) => idx.byId.get(id)?.kind === 'sim' ? addHours(s, v) : s, 0));
+  const simNonSp = Math.max(0, round(t.sim - simReal));
+  if (!t.hours) t.hours = Math.max(0, round(sumTypes - simNonSp));
+  t.loggedHours = round(t.hours + simNonSp);
+  if (!t.single && !t.multi) {
+    for (const [id, v] of Object.entries(t.byType)) {
+      const kind = idx.byId.get(id)?.kind;
+      if (kind === 'single') t.single = addHours(t.single, v);
+      if (kind === 'multi') t.multi = addHours(t.multi, v);
+    }
+  }
+  return sanitizeOpening(t, list);
+}
 
 // ใช้ตัดสินใจว่ามีข้อมูลยอดยกมาอยู่จริงไหม (รวมกรณีมีแต่สภาพการบินแยกตามแบบ)
 export function hasOpeningData(o) {
