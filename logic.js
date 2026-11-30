@@ -34,6 +34,7 @@ export const AIRCRAFT_BY_NAME = new Map();
 
 let aircraftRecords = [];
 let index = { byId: new Map(), byName: new Map() };
+let pageBreaks = []; // จุดใส่แถวว่างในสมุดจริง (เก็บใน config ร่วมกับ aircraft)
 
 function makeIndex(list = []) {
   const byId = new Map();
@@ -199,6 +200,70 @@ export function excelCoverageGaps(flights, opening = null, aircraft = getAircraf
 }
 
 export const PAGE_SIZE = 18;
+
+// ---------- แถวว่างเพื่อขึ้นหน้าใหม่ในสมุดจริง ----------
+// เก็บเป็นจุด ("ก่อนวันที่นี้") ไม่ใช่ flight ปลอม → ไม่กระทบยอด/การนำเข้า
+// mode auto = คำนวณแถวว่างให้จำนวนแถวก่อนหน้าวันที่เป็นรอบ 18 พอดี
+// mode manual = ใส่จำนวนแถวที่ผู้ใช้ระบุ (0–17)
+const isISODate = (v) => /^\d{4}-\d{2}-\d{2}$/.test(String(v || '')) && parseDateText(String(v)) === String(v);
+
+export function normalizePageBreaks(list = []) {
+  const seen = new Set();
+  return (Array.isArray(list) ? list : []).map((b, i) => {
+    const beforeDate = String(b?.beforeDate ?? '').trim();
+    const afterDate = String(b?.afterDate ?? '').trim();
+    const rawRows = Number(b?.blankRows);
+    return {
+      id: String(b?.id || `pb_${i + 1}`).slice(0, 64),
+      afterDate: isISODate(afterDate) ? afterDate : '',
+      beforeDate: isISODate(beforeDate) ? beforeDate : '',
+      mode: b?.mode === 'manual' ? 'manual' : 'auto',
+      blankRows: Number.isFinite(rawRows) ? Math.max(0, Math.min(PAGE_SIZE - 1, Math.round(rawRows))) : 0,
+    };
+  }).filter((b) => b.beforeDate && !seen.has(b.beforeDate) && seen.add(b.beforeDate))
+    .sort((a, b) => a.beforeDate.localeCompare(b.beforeDate) || a.afterDate.localeCompare(b.afterDate));
+}
+export const getPageBreaks = () => pageBreaks.map((b) => ({ ...b }));
+export function setPageBreaks(list = []) { pageBreaks = normalizePageBreaks(list); }
+
+export function validatePageBreak(b) {
+  if (!isISODate(b?.beforeDate)) return 'เลือกวันที่ที่ต้องการให้ขึ้นหน้าใหม่ (รูปแบบ ปี-เดือน-วัน)';
+  if (b.afterDate && !isISODate(b.afterDate)) return 'วันที่ก่อนหน้าไม่ถูกต้อง';
+  if (b.afterDate && b.afterDate >= b.beforeDate) return 'วันที่ก่อนหน้าต้องน้อยกว่าวันที่ที่เริ่มหน้าใหม่';
+  if (b.mode === 'manual' && (!Number.isInteger(Number(b.blankRows)) || Number(b.blankRows) < 0 || Number(b.blankRows) >= PAGE_SIZE)) {
+    return `จำนวนแถวว่างต้องเป็นเลขจำนวนเต็ม 0–${PAGE_SIZE - 1}`;
+  }
+  if (pageBreaks.some((x) => x.beforeDate === b.beforeDate && x.id !== b.id)) return 'มีจุดใส่แถวว่างสำหรับวันนี้แล้ว';
+  return '';
+}
+
+export function blankRowsForBreak(br, rowsBefore) {
+  if (br?.mode === 'manual') return Math.max(0, Math.min(PAGE_SIZE - 1, Math.round(Number(br.blankRows) || 0)));
+  return (PAGE_SIZE - (rowsBefore % PAGE_SIZE)) % PAGE_SIZE;
+}
+
+// แทรกแถวว่างลงในลำดับflightก่อนวันที่ที่กำหนด (ไม่แตะ state.flights)
+export function expandRowsWithBreaks(sorted = [], breaks = null) {
+  const rules = normalizePageBreaks(breaks || pageBreaks);
+  const out = [];
+  let bi = 0;
+  for (const f of sorted) {
+    while (bi < rules.length && rules[bi].beforeDate <= f.date) {
+      const br = rules[bi++];
+      // ระบุช่วง "หลังวันที่ A" → ถ้าไม่มีเที่ยวบินก่อน/ถึง A จริง ๆ ไม่ใส่แถวว่างตรงหัวสมุด
+      if (br.afterDate && !sorted.some((x) => x.date <= br.afterDate)) continue;
+      const count = blankRowsForBreak(br, out.length);
+      for (let j = 1; j <= count; j++) {
+        out.push({
+          __blank: true, id: `blank:${br.id}:${j}`, no: 0, date: br.beforeDate,
+          breakId: br.id, afterDate: br.afterDate, mode: br.mode, blankRows: count, blankIndex: j, hours: 0,
+        });
+      }
+    }
+    out.push(f);
+  }
+  return out;
+}
 
 // ช่อง "สภาพการบิน" ที่เก็บเป็นชั่วโมง
 export const CONDS = [
@@ -377,14 +442,31 @@ export function sheetSlotNames(ws) {
   return ['L', 'M', 'N', 'O', 'P', 'Q', 'R', 'S'].map((c) => String(ws?.[`${c}3`]?.v ?? '').trim().toUpperCase());
 }
 
-export function sheetAircraft(ws) {
-  const quoted = (f) => [...String(f || '').matchAll(/"([^"]+)"/g)].map((m) => m[1].trim().toUpperCase());
+export function sheetAircraft(ws, fallback = []) {
+  // SheetJS มักคืน f เป็น HTML-escaped (&quot;) ในไฟล์ที่ส่งออกบางรุ่น → decode ก่อนอ่านชื่อ
+  const decode = (f) => String(f || '')
+    .replace(/&quot;|&#34;/gi, '"')
+    .replace(/&apos;|&#39;/gi, "'")
+    .replace(/&amp;/gi, '&')
+    .replace(/\\(["'])/g, '$1');
+  const quoted = (f) => [...decode(f).matchAll(/"([^"]+)"|'([^']+)'/g)]
+    .map((m) => (m[1] || m[2]).trim().toUpperCase())
+    .filter((n) => n && n !== '-');
   const single = new Set(quoted(ws?.J4?.f));
   const multi = new Set([...quoted(ws?.K4?.f), ...quoted(ws?.K5?.f)]);
-  return sheetSlotNames(ws).filter(Boolean).map((name) => ({
-    name,
-    kind: multi.has(name) ? 'multi' : single.has(name) ? 'single' : guessKind(name),
-  }));
+  const fb = new Map(fallback.map((a) => [upper(a?.name), a]));
+  const slots = sheetSlotNames(ws).filter(Boolean);
+  // เคสไฟล์ส่งออกเก่าที่ somehow เขียนทุกแบบเป็น Single (K4=IF(FALSE...)):
+  // ถ้า config ปัจจุบันยังมีแบบ multi อยู่ ให้เชื่อ config แทนสูตรที่เสียของไฟล์
+  const fallbackHasMulti = slots.some((name) => fb.get(name)?.kind === 'multi');
+  const trustEngineFormula = multi.size > 0 || !fallbackHasMulti;
+  return slots.map((name) => {
+    const kind = !trustEngineFormula ? (fb.get(name)?.kind || guessKind(name))
+      : multi.has(name) ? 'multi'
+        : single.has(name) ? 'single'
+          : fb.get(name)?.kind || guessKind(name);
+    return { name, kind };
+  });
 }
 
 export function sumFlights(list, aircraftList = null) {
@@ -441,11 +523,12 @@ export function reorderByDate(sorted) {
   return changed;
 }
 
-export function paginate(sorted, opening = null) {
+export function paginate(sorted, opening = null, breaks = null) {
   const pages = [];
   let forward = addTotals(opening, null);
-  for (let i = 0; i < sorted.length; i += PAGE_SIZE) {
-    const rows = sorted.slice(i, i + PAGE_SIZE).map((f, j) => ({ ...f, no: i + j + 1 }));
+  const expanded = expandRowsWithBreaks(sorted, breaks);
+  for (let i = 0; i < expanded.length; i += PAGE_SIZE) {
+    const rows = expanded.slice(i, i + PAGE_SIZE).map((f, j) => ({ ...f, no: i + j + 1 }));
     const thisPage = sumFlights(rows);
     const last = forward;
     forward = addTotals(last, thisPage);
@@ -826,7 +909,7 @@ export function hasOpeningData(o) {
 }
 
 // ---------- Migration v1 -> v2 (pure) ----------
-export function prepareMigrationV2({ aircraft = DEFAULT_AIRCRAFT, flights = [], opening = null } = {}) {
+export function prepareMigrationV2({ aircraft = DEFAULT_AIRCRAFT, flights = [], opening = null, pageBreaks: breaks = [] } = {}) {
   const config = normalizeAircraft(aircraft);
   const idx = makeIndex(config);
   const quarantine = [];
@@ -899,7 +982,7 @@ export function prepareMigrationV2({ aircraft = DEFAULT_AIRCRAFT, flights = [], 
   };
   return {
     version: 2,
-    config: { version: 2, v: 2, aircraft: config },
+    config: { version: 2, v: 2, aircraft: config, pageBreaks: normalizePageBreaks(breaks) },
     flights: migratedFlights,
     quarantine,
     opening: migratedOpening,

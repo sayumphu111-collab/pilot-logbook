@@ -5,9 +5,10 @@ import { fillWorkbook, MAX_PAGES } from './xlsxfill.js';
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
-const state = { keep: {}, flights: [], rawFlights: [], unreadableFlights: [], quarantine: [], opening: null, rawOpening: null, config: null, user: undefined, status: '', editing: null, view: 'add', synced: false, welcome: false, wstep: 0, welcomeChecked: false, recheckWelcome: false };
+const state = { keep: {}, flights: [], rawFlights: [], unreadableFlights: [], quarantine: [], opening: null, rawOpening: null, config: null, pageBreaks: [], user: undefined, status: '', editing: null, view: 'add', synced: false, welcome: false, wstep: 0, welcomeChecked: false, recheckWelcome: false };
 let backend = null;
 let toastTimer = 0;
+let pageBreakEditing = null;
 
 // ---------------------------------------------------------------- ตัวช่วย
 function toast(msg, ms = 3200) {
@@ -27,6 +28,11 @@ const uuid = () => (crypto.randomUUID ? crypto.randomUUID()
 
 const sortedFlights = () => L.sortFlights(state.flights);
 const totalsNow = () => L.addTotals(state.opening, L.sumFlights(state.flights));
+// config เดิมไม่มี pageBreaks → ใช้ state เป็นแหล่งความจริงและส่งไปกับทุกครั้งที่เซฟ config
+const saveConfig = () => {
+  try { write(backend.saveConfig({ version: 2, v: 2, aircraft: L.getAircraft(), pageBreaks: state.pageBreaks })); }
+  catch (e) { console.error('saveConfig:', e); } // ไม่ให้ synchronous throw จาก Firebase (ยังไม่ล็อกอิน) หยุดการทำงานของ UI
+};
 
 function download(name, blob) {
   const a = document.createElement('a');
@@ -85,7 +91,7 @@ const LS = {
 
 const SHORT = { xc: 'XC', nightUn: 'Night', nvg: 'NVG', ifr: 'IFR', imc: 'IMC' };
 // เลขเวอร์ชันที่โชว์ในหน้าตั้งค่า (อัปเดตพร้อม CACHE ใน sw.js ทุกครั้งที่แพ็กใหม่)
-const APP_VERSION = '2.1.1-dev-v23';
+const APP_VERSION = '2.1.1-dev-v26';
 
 // ชิปแทน dropdown (แตะง่ายบนมือถือ/ไอแพด) — ยังเก็บค่าใน <select> ที่ซ่อนไว้
 function renderChips(boxSel, selSel, values, extra = null) {
@@ -496,6 +502,12 @@ function refreshSuggestions() {
 }
 
 // ---------------------------------------------------------------- รายการ
+function blankRow(f) {
+  return `<div class="pb-blank" data-break="${esc(f.breakId)}">
+    <span class="f-main"><span class="f-top"><span class="f-no">—</span><span class="f-route">แถวว่าง · ขึ้นหน้าใหม่ก่อน ${esc(L.dmy(f.beforeDate))}${f.mode === 'manual' ? ` (${f.blankRows} แถว)` : ''}</span></span></span>
+  </div>`;
+}
+
 function flightRow(f, no) {
   const route = [f.dep, f.dest].filter(Boolean).join(' → ');
   const minis = L.CONDS.filter((c) => L.num(f[c.key]) > 0).map((c) => `<span class="mini">${SHORT[c.key]}</span>`).join('');
@@ -536,11 +548,14 @@ function renderList() {
       + (hit.length > CAP ? `<p class="muted small center">แสดง ${CAP} รายการล่าสุดจาก ${hit.length} — พิมพ์คำค้นเพิ่มเพื่อกรอง</p>` : '');
     return;
   }
-  const pages = L.paginate(sorted, state.opening);
-  box.innerHTML = pages.slice().reverse().map((p) => `
+  const pages = L.paginate(sorted, state.opening, state.pageBreaks);
+  box.innerHTML = pages.slice().reverse().map((p) => {
+    const blanks = p.rows.filter((f) => f.__blank).length;
+    return `
     <div class="page-head"><span>หน้า ${p.n}</span>
-      <span class="muted">${p.rows.length}/${L.PAGE_SIZE} รายการ · หน้านี้ ${L.fmt(p.thisPage.hours)} · สะสม ${L.fmt(p.forward.hours)} ชม.</span></div>
-    <div class="rows">${p.rows.map((f) => flightRow(f, f.no)).join('')}</div>`).join('');
+      <span class="muted">${p.rows.length - blanks}/${L.PAGE_SIZE - blanks} รายการ${blanks ? ` · ว่าง ${blanks}` : ''} · หน้านี้ ${L.fmt(p.thisPage.hours)} · สะสม ${L.fmt(p.forward.hours)} ชม.</span></div>
+    <div class="rows">${p.rows.map((f) => f.__blank ? blankRow(f) : flightRow(f, f.no)).join('')}</div>`;
+  }).join('');
 }
 
 // ---------------------------------------------------------------- สรุป
@@ -613,6 +628,7 @@ function renderAircraftSummary() {
 
 function renderSettings() {
   renderAircraftSummary();
+  renderPageBreaks();
   $('#version-info').textContent = `Pilot Logbook ${APP_VERSION} · Data Model v2`;
   const u = state.user;
   $('#account-info').textContent = !firebaseReady
@@ -808,7 +824,7 @@ function commitAircraft(list) {
     write(backend.saveOpening(L.sanitizeOpening({ ...o, byType, byTypeDuty, byAircraftDuty: { ...(o.byAircraftDuty || {}) } }, next)));
   }
   L.setAircraft(next);
-  write(backend.saveConfig({ version: 2, v: 2, aircraft: next }));
+  saveConfig();
   toast('บันทึกรายการ Aircraft และ Flight Duties แล้ว');
   renderTypeChips();
   renderDutyChips(); // เปลี่ยนรายการ/ลำดับแล้ว → หน้าที่ที่เลือกได้ต้องอัปเดตด้วย
@@ -866,8 +882,91 @@ function initAircraftEditor() {
   });
 }
 
+// ---------- แถวว่างเพื่อขึ้นหน้าใหม่ในสมุดจริง ----------
+function renderPageBreaks() {
+  const box = $('#pagebreak-list');
+  if (!box) return;
+  const list = L.getPageBreaks();
+  if (!list.length) { box.innerHTML = '<div class="empty small">ยังไม่มีจุดใส่แถวว่าง</div>'; return; }
+  box.innerHTML = list.map((b, i) => `<div class="pb-item" data-id="${esc(b.id)}">
+    <span class="pb-label">#${i + 1} ${b.afterDate ? `${esc(L.dmy(b.afterDate))} → ` : ''}${esc(L.dmy(b.beforeDate))}</span>
+    <span class="muted small">${b.mode === 'manual' ? `ว่าง ${b.blankRows} แถว` : 'อัตโนมัติ (ให้วันนี้ขึ้นหน้าใหม่)'}</span>
+    <span class="pb-acts"><button type="button" class="btn tiny" data-pb-act="edit">แก้</button><button type="button" class="btn tiny" data-pb-act="del">ลบ</button></span>
+  </div>`).join('');
+}
+
+function initPageBreaks() {
+  const mode = $('#pb-mode');
+  const count = $('#pb-count');
+  const countLabel = $('#pb-count-label');
+  const errBox = $('#pb-error');
+  const syncForm = () => {
+    const manual = mode.value === 'manual';
+    count.hidden = !manual;
+    countLabel.hidden = !manual;
+    errBox.hidden = true;
+  };
+  const clearForm = () => {
+    pageBreakEditing = null;
+    $('#pb-after').value = '';
+    $('#pb-before').value = '';
+    mode.value = 'auto';
+    count.value = '0';
+    syncForm();
+    renderPageBreaks();
+  };
+  const commit = (list, msg) => {
+    state.pageBreaks = L.normalizePageBreaks(list);
+    L.setPageBreaks(state.pageBreaks);
+    state.config = { v: 2, aircraft: L.getAircraft(), pageBreaks: state.pageBreaks };
+    renderCurrent();
+    toast(msg);
+    saveConfig();
+  };
+  mode.addEventListener('change', syncForm);
+  $('#pb-clear').addEventListener('click', clearForm);
+  $('#pb-save').addEventListener('click', () => {
+    const draft = {
+      id: pageBreakEditing || uuid(),
+      afterDate: $('#pb-after').value,
+      beforeDate: $('#pb-before').value,
+      mode: mode.value,
+      blankRows: Number(count.value),
+    };
+    const err = L.validatePageBreak(draft);
+    if (err) { errBox.textContent = err; errBox.hidden = false; return; }
+    const list = state.pageBreaks.filter((b) => b.id !== draft.id && b.beforeDate !== draft.beforeDate);
+    list.push(draft);
+    commit(list, pageBreakEditing ? 'อัปเดตจุดแถวว่างแล้ว' : 'เพิ่มจุดแถวว่างแล้ว');
+    clearForm();
+  });
+  $('#pagebreak-list').addEventListener('click', (e) => {
+    const btn = e.target.closest('button[data-pb-act]');
+    if (!btn) return;
+    const id = btn.closest('.pb-item').dataset.id;
+    const item = state.pageBreaks.find((b) => b.id === id);
+    if (!item) return;
+    if (btn.dataset.pbAct === 'del') {
+      if (!confirm(`ลบจุดแถวว่างก่อน ${L.dmy(item.beforeDate)}?`)) return;
+      commit(state.pageBreaks.filter((b) => b.id !== id), 'ลบจุดแถวว่างแล้ว');
+      if (pageBreakEditing === id) clearForm();
+      return;
+    }
+    pageBreakEditing = id;
+    $('#pb-after').value = item.afterDate || '';
+    $('#pb-before').value = item.beforeDate;
+    mode.value = item.mode;
+    count.value = String(item.blankRows);
+    syncForm();
+  });
+  syncForm();
+  renderPageBreaks();
+}
+
 function applyConfig(cfg) {
   state.config = cfg;
+  state.pageBreaks = L.normalizePageBreaks(cfg?.pageBreaks || []);
+  L.setPageBreaks(state.pageBreaks);
   const raw = cfg?.aircraft;
   const normalized = Array.isArray(raw) ? L.normalizeAircraft(raw) : L.DEFAULT_AIRCRAFT;
   const list = L.validateAircraft(normalized) ? L.DEFAULT_AIRCRAFT : normalized;
@@ -887,7 +986,7 @@ async function migrateDataModelV2() {
     toast('ยังไม่ย้ายข้อมูล: กรุณารอให้ Firebase ซิงค์เสร็จและมีสถานะ “ซิงค์แล้ว” ก่อน', 5500);
     return;
   }
-  const preview = L.prepareMigrationV2({ aircraft: L.getAircraft(), flights: state.rawFlights, opening: state.rawOpening });
+  const preview = L.prepareMigrationV2({ aircraft: L.getAircraft(), flights: state.rawFlights, opening: state.rawOpening, pageBreaks: state.pageBreaks });
   const q = preview.dataQuality;
   const lines = [
     `Aircraft: ${preview.config.aircraft.length} แบบ`,
@@ -904,7 +1003,7 @@ async function migrateDataModelV2() {
 
   const backup = {
     app: 'pilot-logbook', version: 1, exportedAt: new Date().toISOString(),
-    config: state.config, aircraft: L.getAircraft(), opening: state.rawOpening,
+    config: state.config, aircraft: L.getAircraft(), pageBreaks: state.pageBreaks, opening: state.rawOpening,
     flights: L.sortFlights(state.rawFlights), quarantine: preview.quarantine,
   };
   download(`pilot-logbook-pre-v2-backup-${L.todayISO()}.json`, new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' }));
@@ -1005,7 +1104,7 @@ function clearLocalPrefs() {
 }
 
 async function deleteAllMyData() {
-  if (!confirm('ลบข้อมูลทั้งหมดของคุณถาวร (เที่ยวบิน ยอดยกมา รายการแบบอากาศยาน และข้อมูลที่กักกันไว้) กู้คืนไม่ได้\n\nแนะนำให้ส่งออก Excel หรือสำรอง JSON ไว้ก่อน\n\nดำเนินการต่อไหม?')) return;
+  if (!confirm('ลบข้อมูลทั้งหมดของคุณถาวร (เที่ยวบิน ยอดยกมา รายการแบบอากาศยาน จุดแถวว่าง และข้อมูลที่กักกันไว้) กู้คืนไม่ได้\n\nแนะนำให้ส่งออก Excel หรือสำรอง JSON ไว้ก่อน\n\nดำเนินการต่อไหม?')) return;
   const word = prompt('พิมพ์คำว่า ลบ เพื่อยืนยัน');
   if ((word || '').trim() !== 'ลบ') { toast('ยกเลิกการลบ'); return; }
   const btn = $('#btn-delete-all');
@@ -1015,6 +1114,7 @@ async function deleteAllMyData() {
     await backend.deleteAll(state.rawFlights.map((f) => f.id));
     state.rawFlights = []; state.flights = []; state.unreadableFlights = []; state.quarantine = [];
     state.opening = null; state.rawOpening = null;
+    state.pageBreaks = []; L.setPageBreaks([]); pageBreakEditing = null;
     state.recheckWelcome = true;
     clearLocalPrefs();
     resetForm(state.keep);
@@ -1073,7 +1173,7 @@ async function importXlsx(file) {
       const rows = XLSX.utils.sheet_to_json(ws, { header: 1, raw: true, defval: null });
       if (idx === 0) {
         slotNames = L.sheetSlotNames(ws);
-        fileList = L.sheetAircraft(ws);
+        fileList = L.sheetAircraft(ws, L.getAircraft()); // ใช้ config ปัจจุบันเป็น fallback กันไฟล์ส่งออกเก่าที่เขียน multi เป็น single หมด
         openingRow = rows[22] || null;
       }
       for (let i = 3; i < rows.length; i++) {
@@ -1127,9 +1227,9 @@ async function importXlsx(file) {
     // บันทึก config ทันทีที่ผู้ใช้ตอบรับรายการจากไฟล์ — กันกรณีไม่มีข้อมูลใหม่แล้ว return เร็วเกินไป
     const importConfig = L.normalizeAircraft(newList ?? L.getAircraft());
     if (newList) {
-      write(backend.saveConfig({ version: 2, v: 2, aircraft: importConfig }));
+      state.config = { v: 2, aircraft: importConfig, pageBreaks: state.pageBreaks };
+      write(backend.saveConfig(state.config));
       L.setAircraft(importConfig); // ใช้รายการใหม่ทันที แม้ผู้ใช้จะกดยกเลิกขั้นตอนนำเข้าหลังจากนี้
-      state.config = { v: 2, aircraft: importConfig };
       renderTypeChips();
       renderDutyChips();
     }
@@ -1188,7 +1288,7 @@ async function importXlsx(file) {
 async function exportXlsx() {
   const sorted = sortedFlights();
   if (!sorted.length && !state.opening) { toast('ยังไม่มีข้อมูลให้ส่งออก'); return; }
-  const pages = L.paginate(sorted, state.opening);
+  const pages = L.paginate(sorted, state.opening, state.pageBreaks);
   const invalidHours = sorted.filter((f) => f._dataIssues?.some((x) => x.code === 'INVALID_HOUR_PRECISION')).length + (state.opening?._dataIssues || []).filter((x) => x.code === 'INVALID_HOUR_PRECISION').length;
   if (invalidHours) { toast(`ยังส่งออกไม่ได้: พบชั่วโมงที่ไม่ใช่ 0.1 จำนวน ${invalidHours} รายการ กรุณาตรวจสอบ/แก้ไขก่อน เพื่อไม่ให้ Excel มีค่าผิดข้อกำหนด`, 6500); return; }
   if (pages.length > MAX_PAGES) { toast(`ข้อมูลเกิน ${MAX_PAGES * L.PAGE_SIZE} รายการ (แม่แบบมี ${MAX_PAGES} ชีต)`); return; }
@@ -1234,7 +1334,7 @@ async function downloadTemplate() {
 }
 
 function exportJson() {
-  const data = { app: 'pilot-logbook', version: 2, exportedAt: new Date().toISOString(), opening: state.rawOpening, aircraft: L.getAircraft(), flights: L.sortFlights(state.rawFlights), quarantine: state.quarantine };
+  const data = { app: 'pilot-logbook', version: 2, exportedAt: new Date().toISOString(), opening: state.rawOpening, aircraft: L.getAircraft(), pageBreaks: state.pageBreaks, flights: L.sortFlights(state.rawFlights), quarantine: state.quarantine };
   download(`pilot-logbook-backup-${L.todayISO()}.json`, new Blob([JSON.stringify(data, null, 1)], { type: 'application/json' }));
 }
 
@@ -1260,10 +1360,16 @@ async function importJson(file) {
     }).filter(Boolean);
     const opening = L.sanitizeOpening(data.opening, activeConfig);
     const quarantine = Array.isArray(data.quarantine) ? data.quarantine : [];
+    const breaks = L.normalizePageBreaks(data.pageBreaks || []);
     if (aircraft && L.validateAircraft(aircraft)) throw new Error(L.validateAircraft(aircraft));
     if (data.flights.length !== flights.length) toast(`ข้ามรายการที่ข้อมูลไม่ครบ ${data.flights.length - flights.length} รายการ`, 5000);
-    if (!confirm(`กู้คืน ${flights.length} เที่ยวบิน${opening ? ' และยอดยกมา' : ''}${aircraft ? ' และรายการแบบอากาศยาน (แทนที่รายการปัจจุบัน)' : ''}${quarantine.length ? ` และข้อมูลที่กักกันไว้ ${quarantine.length} รายการ` : ''}?\nการกู้คืนเป็นแบบ merge: id ที่ซ้ำจะถูกแทนที่ด้วยข้อมูลในไฟล์ รายการอื่นในแอปยังอยู่\nข้อมูล Legacy Duty และค่าชั่วโมงที่ผิดความละเอียดจะถูกเก็บไว้พร้อมสถานะตรวจสอบ`)) return;
-    if (aircraft) { L.setAircraft(aircraft); await backend.saveConfig({ version: 2, v: 2, aircraft }); }
+    if (!confirm(`กู้คืน ${flights.length} เที่ยวบิน${opening ? ' และยอดยกมา' : ''}${aircraft ? ' และรายการแบบอากาศยาน (แทนที่รายการปัจจุบัน)' : ''}${breaks.length ? ` และจุดแถวว่าง ${breaks.length} จุด` : ''}${quarantine.length ? ` และข้อมูลที่กักกันไว้ ${quarantine.length} รายการ` : ''}?\nการกู้คืนเป็นแบบ merge: id ที่ซ้ำจะถูกแทนที่ด้วยข้อมูลในไฟล์ รายการอื่นในแอปยังอยู่\nข้อมูล Legacy Duty และค่าชั่วโมงที่ผิดความละเอียดจะถูกเก็บไว้พร้อมสถานะตรวจสอบ`)) return;
+    state.pageBreaks = breaks;
+    L.setPageBreaks(breaks);
+    if (aircraft || breaks.length) {
+      if (aircraft) L.setAircraft(aircraft);
+      await backend.saveConfig({ version: 2, v: 2, aircraft: L.getAircraft(), pageBreaks: breaks });
+    }
     await backend.saveMany(flights);
     if (quarantine.length) await backend.saveQuarantine(quarantine);
     if (opening) await backend.saveOpening(opening);
@@ -1344,6 +1450,7 @@ async function main() {
   initForm();
   initTheme();
   initAircraftEditor();
+  initPageBreaks();
   $('#btn-migrate-v2').addEventListener('click', migrateDataModelV2);
   initWelcome();
 

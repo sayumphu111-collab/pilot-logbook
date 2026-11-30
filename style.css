@@ -185,6 +185,16 @@ dialog .actions { position: static; margin: 12px 0 0; padding: 0; background: no
 .flight[data-type="EN48"] { --t: #aa4f62; } .flight[data-type="SIM"] { --t: #6c7380; }
 .empty { text-align: center; color: var(--muted); padding: 40px 12px; }
 
+/* แถวว่างเพื่อขึ้นหน้าใหม่ */
+.pb-list { display: grid; gap: 8px; margin-bottom: 14px; }
+.pb-item { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 10px 12px; border: 1px dashed var(--line); border-radius: 12px; background: var(--surface); }
+.pb-label { font-weight: 700; }
+.pb-acts { margin-left: auto; display: inline-flex; gap: 6px; }
+.pb-form { display: grid; gap: 8px; padding: 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+.pb-blank { display: flex; align-items: center; min-height: 44px; padding: 10px 14px; margin-bottom: 8px; border: 1px dashed var(--line); border-left: 5px solid var(--muted); border-radius: 14px; background: transparent; color: var(--muted); }
+.pb-blank .f-route { color: var(--muted); margin-top: 0; }
+.btn.tiny { padding: 4px 10px; font-size: .78rem; border-radius: 8px; }
+
 /* ============ สรุป ============ */
 .scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; }
 table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }

@@ -94,6 +94,7 @@ export function pageValues(page, aircraft = []) {
     byName: new Map(aircraft.map((a) => [a.name, a])),
   };
   page.rows.forEach((f, i) => {
+    if (f.__blank) return; // แถวว่างในสมุดจริง: ปล่อยให้เซลล์ว่าง ไม่เขียนข้อมูล/ตัวช่วย
     const r = FIRST_ROW + i;
     v[`B${r}`] = isoToSerial(f.date);
     v[`C${r}`] = f.type;

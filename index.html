@@ -173,6 +173,30 @@
     </section>
 
     <section class="card">
+      <h2>แถวว่างเพื่อขึ้นหน้าใหม่ในสมุดจริง</h2>
+      <p class="muted small">สมุดแต่ละหน้ามี 18 แถว เลือกวันที่ที่ต้องการให้เป็นแถวแรกของหน้าใหม่ ระบบจะใส่แถวว่างให้ก่อนวันนั้น (หรือกำหนดจำนวนเองก็ได้) แถวว่างแสดงในรายการและส่งออก Excel ด้วย แต่ไม่นับชั่วโมง</p>
+      <div id="pagebreak-list" class="pb-list"></div>
+      <div class="pb-form">
+        <label class="lbl" for="pb-mode">วิธีใส่</label>
+        <select id="pb-mode">
+          <option value="auto">อัตโนมัติ — ให้วันที่เลือกขึ้นหน้าใหม่</option>
+          <option value="manual">กำหนดจำนวนแถวเอง</option>
+        </select>
+        <label class="lbl" for="pb-after">วันที่ก่อนหน้า (ไม่บังคับ)</label>
+        <input id="pb-after" type="date">
+        <label class="lbl" for="pb-before">วันที่ที่ต้องการเริ่มหน้าใหม่</label>
+        <input id="pb-before" type="date">
+        <label class="lbl" id="pb-count-label" for="pb-count" hidden>จำนวนแถวว่าง (0–17)</label>
+        <input id="pb-count" type="number" min="0" max="17" step="1" value="0" hidden>
+        <div class="btn-col">
+          <button id="pb-save" class="btn primary">เพิ่ม / อัปเดตจุด</button>
+          <button id="pb-clear" class="btn">ล้างฟอร์ม</button>
+        </div>
+      </div>
+      <p id="pb-error" class="error small" hidden></p>
+    </section>
+
+    <section class="card">
       <h2>Data Quality</h2>
       <p id="data-quality-info" class="muted small">กำลังตรวจสอบข้อมูล…</p>
       <button id="btn-migrate-v2" class="btn">ตรวจสอบและย้ายข้อมูลเป็น Data Model v2</button>
