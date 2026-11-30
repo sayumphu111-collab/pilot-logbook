@@ -41,7 +41,8 @@ function makeIndex(list = []) {
   for (const a of list || []) {
     if (!a) continue;
     if (!byId.has(a.id)) byId.set(a.id, a);
-    if (!byName.has(a.name)) byName.set(a.name, a);
+    const nameKey = upper(a.name);
+    if (!byName.has(nameKey)) byName.set(nameKey, a);
   }
   return { byId, byName };
 }
@@ -52,8 +53,14 @@ export function normalizeAircraft(list = []) {
   const used = new Set();
   return list.map((a, i) => {
     const name = upper(a?.name);
-    let id = String(a?.id || slugId(name));
-    if (used.has(id)) id = `${id}_${i + 1}`;
+    // explicit id คือ primary key — ห้ามแปลง/ต่อท้ายเอง (ถ้าซ้ำต้องให้ validateAircraft แจ้ง ไม่ใช่สร้าง identity ใหม่)
+    const explicit = String(a?.id ?? '').trim();
+    let id = explicit || slugId(name);
+    if (!explicit && used.has(id)) {
+      let n = 2;
+      while (used.has(`${id}_${n}`)) n += 1;
+      id = `${id}_${n}`;
+    }
     used.add(id);
     const legacyDuties = LEGACY_DEFAULTS.find((x) => x.name === name)?.duties || DUTIES;
     const duties = [...new Set((Array.isArray(a?.duties) ? a.duties : legacyDuties).map((d) => String(d).trim().toUpperCase()).filter((d) => DUTIES.includes(d)))];
@@ -106,7 +113,7 @@ setAircraft(DEFAULT_AIRCRAFT);
 
 export const NAME_RE = /^[A-Z0-9][A-Z0-9 ._\/-]{0,11}$/;
 export function validateAircraft(list) {
-  if (!list.length) return 'ต้องมีแบบอากาศยานอย่างน้อย 1 แบบ';
+  if (!Array.isArray(list) || !list.length) return 'ต้องมีแบบอากาศยานอย่างน้อย 1 แบบ';
   if (!list.some((a) => a.active !== false)) return 'ต้องเปิดใช้งาน Aircraft อย่างน้อย 1 แบบ';
   const seen = new Set();
   const ids = new Set();
@@ -138,7 +145,9 @@ export function hoursToTenths(value) {
 }
 export const isValidHourIncrement = (value, { allowZero = false, max = Infinity } = {}) => {
   const n = num(value);
-  return (allowZero || n > 0) && n <= max && hoursToTenths(n) !== null;
+  const tenths = hoursToTenths(n);
+  // ค่าบวกที่น้อยกว่า 0.05 ชม. จะถูกปัดเป็น 0 → ต้องไม่ผ่าน (ไม่งั้นโชว์ 0.0 ชม. ทั้งที่กรอกมา)
+  return tenths !== null && (allowZero || tenths > 0) && n <= max;
 };
 const addHours = (a, b) => ((hoursToTenths(a) ?? 0) + (hoursToTenths(b) ?? 0)) / 10;
 
@@ -254,7 +263,7 @@ export function addFlight(t, f, idx = index) {
 export function addTotals(a, b) {
   const t = emptyTotals();
   for (const k of ['hours', 'loggedHours', 'single', 'multi', 'sim', 'xc', 'nightUn', 'nvg', 'ifr', 'imc']) t[k] = addHours(num(a?.[k]), num(b?.[k]));
-  t._dataIssues = [...(a?._dataIssues || []), ...(b?._dataIssues || [])];
+  t._dataIssues = [...(Array.isArray(a?._dataIssues) ? a._dataIssues : []), ...(Array.isArray(b?._dataIssues) ? b._dataIssues : [])];
   for (const src of [a, b]) {
     for (const [k, v] of Object.entries(src?.byType || {})) t.byType[k] = addHours(t.byType[k] || 0, num(v));
     for (const [k, v] of Object.entries(src?.byTypeDuty || {})) t.byTypeDuty[k] = addHours(t.byTypeDuty[k] || 0, num(v));
@@ -283,7 +292,8 @@ export function simDutyBreakdown(t, aircraftList = null) {
     const ref = key.slice(0, split);
     const duty = key.slice(split + 1);
     const a = idx.byId.get(String(ref)) || idx.byName.get(upper(ref));
-    const kind = a?.kind || (SIMS.has(upper(ref)) ? 'sim' : null);
+    // อย่าเดาจาก SIMS  global: config ปัจจุบันอาจไม่มี SIM แต่ยังมี key เก่าค้างอยู่
+    const kind = a?.kind || null;
     if (kind !== 'sim') continue;
     out[duty] = addHours(out[duty] || 0, num(value));
   }
@@ -361,7 +371,7 @@ export function parseOpening(row, names = AIRCRAFT, aircraftList = null) {
   return t;
 }
 
-export const guessKind = (name) => (/^(SIM|FFS|FTD|FNPT)/i.test(name) ? 'sim' : 'single');
+export const guessKind = (name) => (/(SIM|FFS|FTD|FNPT)/i.test(name) ? 'sim' : 'single');
 
 export function sheetSlotNames(ws) {
   return ['L', 'M', 'N', 'O', 'P', 'Q', 'R', 'S'].map((c) => String(ws?.[`${c}3`]?.v ?? '').trim().toUpperCase());
@@ -473,11 +483,27 @@ export function parseDateText(str) {
   return `${String(y).padStart(4, '0')}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
 }
 
+// คอลัมน์ตัวช่วยที่ส่งออกเอง: DE=aircraftId (0-based 108), DF=valid marker (109), DG=logged hours (110)
+// I (index 8) = ชั่วโมงบินจริง → SIM นอก SP จะเป็น 0 ทั้งที่ DG มีค่า
+function rowAircraft(row) {
+  const id = clean(row[108]);
+  return (id && aircraftById(id)) || aircraftByName(clean(row[2])) || null;
+}
+function rowIsSim(row) {
+  return rowAircraft(row)?.kind === 'sim' || /(SIM|FFS|FTD|FNPT)/i.test(clean(row[2]));
+}
+export function rowLoggedHours(row) {
+  const real = num(row[8]);
+  if (real > 0) return real;
+  const logged = num(row[110]);
+  // เฉพาะ SIM ที่ส่งออกจากแอปเท่านั้นที่ I=0 แต่ DG>0 — ห้ามเดาจาก DG สำหรับแบบอากาศยานทั่วไป
+  return logged > 0 && rowIsSim(row) && num(row[109]) === 1 ? logged : real;
+}
+
 export function rowToFlight(row) {
   const dateRaw = row[1];
-  let hours = row[8];
-  if (typeof hours === 'string' && /^\s*\d+([.,]\d+)?\s*$/.test(hours)) hours = num(hours);
-  if (typeof hours !== 'number' || !(hours > 0)) return null;
+  const hours = rowLoggedHours(row);
+  if (!(hours > 0)) return null;
   let date = '';
   if (typeof dateRaw === 'number') date = dateRaw > 0 ? serialToISO(dateRaw) : '';
   else if (dateRaw instanceof Date) date = dateRaw.toISOString().slice(0, 10);
@@ -485,13 +511,14 @@ export function rowToFlight(row) {
   if (!date) return null;
   const type = clean(row[2]).toUpperCase().slice(0, 12);
   if (!type) return null;
+  const a = rowAircraft(row);
   const n = (v) => Math.max(0, num(v));
   const note = clean(row[67]) || clean(row[56]) || clean(row[54]);
   let mission = clean(row[6]);
   if (/^flight\s*trainni?ng$/i.test(mission)) mission = 'Flight Training';
   return {
     date, type,
-    aircraftId: aircraftByName(type)?.id || null,
+    aircraftId: a?.id || clean(row[108]) || null,
     number: clean(row[3]), dep: clean(row[4]), dest: clean(row[5]), mission,
     duty: clean(row[7]), hours,
     xc: n(row[19]), nightUn: n(row[20]), nvg: n(row[21]), ifr: n(row[22]), imc: n(row[23]), note,
@@ -499,7 +526,7 @@ export function rowToFlight(row) {
 }
 
 export function isUnreadableDataRow(row, rowIndex) {
-  return rowIndex >= 3 && rowIndex <= 20 && (num(row[8]) > 0 || clean(row[2]) !== '' || row[1] != null) && !rowToFlight(row);
+  return rowIndex >= 3 && rowIndex <= 20 && (rowLoggedHours(row) > 0 || clean(row[2]) !== '' || row[1] != null) && !rowToFlight(row);
 }
 
 // ---------- ทำความสะอาดข้อมูลจาก backup/ภายนอก ----------
@@ -511,7 +538,7 @@ export function sanitizeFlight(f, aircraftList = null) {
   const date = String(f.date ?? '');
   const type = String(f.type ?? '').trim().toUpperCase().slice(0, 12);
   const hours = num(f.hours);
-  if (!id || !/^\d{4}-\d{2}-\d{2}$/.test(date) || !type || !(hours > 0) || hours > 24) return null;
+  if (!id || parseDateText(date) !== date || !type || !(hours > 0) || hours > 24) return null;
   const txt = (v, max) => String(v ?? '').trim().slice(0, max);
   const dutyRaw = txt(f.duty, 120);
   const dutyUpper = dutyRaw.toUpperCase();
@@ -555,31 +582,48 @@ export function sanitizeOpening(o, aircraftList = null) {
   if (!Object.prototype.hasOwnProperty.call(o, 'loggedHours')) t.loggedHours = t.hours;
 
   const putIssue = (field, value) => invalid.push({ code: 'INVALID_HOUR_PRECISION', field, value });
+  const conflict = (field, value, canonical) => {
+    if (!invalid.some((x) => x.code === 'OPENING_CONFLICT' && x.field === field && Math.abs(num(x.value) - num(value)) < 1e-8)) {
+      invalid.push({ code: 'OPENING_CONFLICT', field, value, canonical });
+    }
+  };
+  // ทุก map ต้องใช้ aircraftId เป็น key; name/legacy ถูกแปลง ส่วน unknown id คง case เดิมไว้ (UUID เป็นตัวพิมพ์เล็ก)
+  const canonId = (raw) => {
+    const s = String(raw ?? '').trim();
+    const a = idx.byId.get(s) || idx.byName.get(upper(s));
+    return a?.id || s;
+  };
+  const putMapValue = (map, id, key, value, field) => {
+    const old = map[id]?.[key];
+    if (old == null) { map[id] ||= {}; map[id][key] = value; return; }
+    if (Math.abs(old - value) > 1e-8) { conflict(field, value, old); map[id][key] = Math.max(old, value); }
+  };
 
   // byAircraftDuty คือแหล่งความจริงหลัก
-  for (const [id, duties] of Object.entries(o.byAircraftDuty && typeof o.byAircraftDuty === 'object' ? o.byAircraftDuty : {})) {
-    for (const [duty, raw] of Object.entries(duties || {})) {
+  for (const [rawId, duties] of Object.entries(o.byAircraftDuty && typeof o.byAircraftDuty === 'object' ? o.byAircraftDuty : {})) {
+    const id = canonId(rawId);
+    if (!id || String(rawId).length > 120) continue;
+    for (const [rawDuty, raw] of Object.entries(duties || {})) {
+      const duty = upper(rawDuty);
+      if (!duty) continue;
       const value = num(raw);
       if (value <= 0) continue;
-      if (!isValidHourIncrement(value)) { putIssue(`byAircraftDuty.${id}.${duty}`, raw); continue; }
-      t.byAircraftDuty[id] ||= {};
-      t.byAircraftDuty[id][duty] = value;
+      if (!isValidHourIncrement(value)) { putIssue(`byAircraftDuty.${rawId}.${rawDuty}`, raw); continue; }
+      putMapValue(t.byAircraftDuty, id, duty, value, `byAircraftDuty.${id}.${duty}`);
     }
   }
 
   // สภาพการบินของยอดยกมาแยกตามแบบอากาศยาน (byAircraftCondition เป็นแหล่งความจริงเมื่อมี)
   const condKeys = CONDS.map((c) => c.key);
   for (const [rawId, rawConds] of Object.entries(o.byAircraftCondition && typeof o.byAircraftCondition === 'object' ? o.byAircraftCondition : {})) {
-    const a = idx.byId.get(String(rawId)) || idx.byName.get(upper(rawId));
-    const id = a?.id || upper(rawId);
-    if (String(rawId).length > 120) continue;
+    const id = canonId(rawId);
+    if (!id || String(rawId).length > 120) continue;
     for (const [key, raw] of Object.entries(rawConds || {})) {
       if (!condKeys.includes(key)) continue;
       const value = num(raw);
       if (value <= 0) continue;
-      if (!isValidHourIncrement(value)) { putIssue(`byAircraftCondition.${id}.${key}`, raw); continue; }
-      t.byAircraftCondition[id] ||= {};
-      t.byAircraftCondition[id][key] = value;
+      if (!isValidHourIncrement(value)) { putIssue(`byAircraftCondition.${rawId}.${key}`, raw); continue; }
+      putMapValue(t.byAircraftCondition, id, key, value, `byAircraftCondition.${id}.${key}`);
     }
   }
   for (const c of CONDS) {
@@ -599,28 +643,32 @@ export function sanitizeOpening(o, aircraftList = null) {
     const value = num(raw);
     if (String(rawKey).length > 120 || value <= 0) continue;
     if (!isValidHourIncrement(value)) { putIssue(`byType.${rawKey}`, raw); continue; }
-    const a = idx.byId.get(String(rawKey)) || idx.byName.get(upper(rawKey));
-    t.byType[a?.id || upper(rawKey)] = value;
+    const id = canonId(rawKey);
+    const old = t.byType[id];
+    if (old != null && Math.abs(old - value) > 1e-8) conflict(`byType.${id}`, value, old);
+    t.byType[id] = Math.max(old || 0, value);
   }
 
   for (const [rawKey, raw] of Object.entries(o.byTypeDuty && typeof o.byTypeDuty === 'object' ? o.byTypeDuty : {})) {
     const split = rawKey.lastIndexOf('|');
+    if (split < 0) { putIssue(`byTypeDuty.${rawKey}`, rawKey); continue; }
     const ref = rawKey.slice(0, split);
-    const duty = rawKey.slice(split + 1);
+    const duty = upper(rawKey.slice(split + 1));
+    if (!duty) continue;
     const value = num(raw);
     if (String(rawKey).length > 120 || value <= 0) continue;
     if (!isValidHourIncrement(value)) { putIssue(`byTypeDuty.${rawKey}`, raw); continue; }
-    const a = idx.byId.get(String(ref)) || idx.byName.get(upper(ref));
-    const key = `${a?.id || upper(ref)}|${duty}`;
-    const canonical = a ? t.byAircraftDuty[a.id]?.[duty] : undefined;
+    const id = canonId(ref);
+    const key = `${id}|${duty}`;
+    const canonical = t.byAircraftDuty[id]?.[duty];
     if (canonical != null) {
-      if (Math.abs(canonical - value) > 1e-8 && !invalid.some((x) => x.code === 'OPENING_CONFLICT' && x.field === rawKey)) {
-        invalid.push({ code: 'OPENING_CONFLICT', field: rawKey, value, canonical });
-      }
+      if (Math.abs(canonical - value) > 1e-8) conflict(`byTypeDuty.${key}`, value, canonical);
       t.byTypeDuty[key] = canonical;
     } else {
-      t.byTypeDuty[key] = value;
-      if (a) { t.byAircraftDuty[a.id] ||= {}; t.byAircraftDuty[a.id][duty] = value; }
+      const old = t.byTypeDuty[key];
+      if (old != null && Math.abs(old - value) > 1e-8) conflict(`byTypeDuty.${key}`, value, old);
+      t.byTypeDuty[key] = Math.max(old || 0, value);
+      if (id) { t.byAircraftDuty[id] ||= {}; t.byAircraftDuty[id][duty] = t.byTypeDuty[key]; }
     }
   }
 
@@ -632,16 +680,23 @@ export function sanitizeOpening(o, aircraftList = null) {
   const simFromType = Object.entries(t.byType).reduce((s, [k, v]) => idx.byId.get(k)?.kind === 'sim' ? s + v : s, 0);
   if (simFromType > 0) t.sim = simFromType;
   else t.sim = Object.entries(t.byTypeDuty).reduce((s, [k, v]) => idx.byId.get(String(k).split('|')[0])?.kind === 'sim' ? s + v : s, 0);
-  // นำเข้า Excel แล้วช่อง Single/Multi ยอดยกมาว่าง → ให้คำนวณจากยอดตามแบบทันที
-  // ไม่ต้องรอผู้ใช้กดบันทึกในหน้าต่าง “แก้ไขยอดยกมา”
-  if (!t.single && !t.multi) {
-    for (const [id, value] of Object.entries(t.byType)) {
-      const kind = idx.byId.get(id)?.kind;
-      if (kind === 'single') t.single = addHours(t.single, value);
-      if (kind === 'multi') t.multi = addHours(t.multi, value);
-    }
+  const simSp = Object.entries(t.byAircraftDuty).reduce((s, [id, duties]) => idx.byId.get(id)?.kind === 'sim' ? addHours(s, num(duties.SP)) : s, 0);
+  const sumByType = Object.values(t.byType).reduce((s, v) => addHours(s, v), 0);
+  // นำเข้า Excel แล้วช่อง Single/Multi ยอดยกมาว่าง → คำนวณจากยอดตามแบบทันที (แต่ละช่องแยกกัน)
+  for (const kind of ['single', 'multi']) {
+    const derived = Object.entries(t.byType).reduce((s, [id, v]) => idx.byId.get(id)?.kind === kind ? addHours(s, v) : s, 0);
+    if (derived <= 0) continue;
+    const scalar = num(t[kind]);
+    if (scalar > derived + 1e-8) continue; // สันนิษฐานว่ามีแบบที่ 9+ → คงยอดรวมเดิมไว้
+    if (scalar > 0 && Math.abs(scalar - derived) > 1e-8) conflict(`byType.${kind}`, scalar, derived);
+    t[kind] = derived;
   }
-  t.loggedHours = Math.max(t.loggedHours, Object.values(t.byType).reduce((s, v) => addHours(s, v), 0));
+  // I23 ว่างแต่มี duty slot → derive ชั่วโมงจริง (หัก SIM ที่ไม่ใช่ SP)
+  if (!t.hours && sumByType > 0) {
+    t.hours = Math.round(Math.max(0, sumByType - Math.max(0, t.sim - simSp)) * 10) / 10;
+  }
+  // loggedHours ต้องมากกว่าหรือเท่าชั่วโมงจริง/ยอดที่กรอกทุกช่องเสมอ
+  t.loggedHours = Math.max(t.loggedHours, t.hours, sumByType);
 
   if (invalid.length) t._dataIssues = invalid.filter((item, i, all) => all.findIndex((x) => x.code === item.code && x.field === item.field && JSON.stringify(x.value) === JSON.stringify(item.value)) === i);
   return t;
@@ -658,6 +713,15 @@ export function mergeOpeningEdits(prev, edits, aircraftList = null) {
   const known = new Set(list.map((a) => a.id));
   const t = emptyTotals();
   const round = (v) => Math.round(v * 10) / 10;
+  const invalid = Array.isArray(previous._dataIssues) ? [...previous._dataIssues] : [];
+  const readEdit = (value, field) => {
+    const n = num(value);
+    if (!isValidHourIncrement(n, { allowZero: true })) {
+      invalid.push({ code: 'INVALID_HOUR_PRECISION', field, value });
+      return null;
+    }
+    return n;
+  };
 
   // คงข้อมูลของแบบที่ไม่โชว์ในตารางไว้ก่อน
   for (const [id, duties] of Object.entries(previous.byAircraftDuty)) {
@@ -675,17 +739,27 @@ export function mergeOpeningEdits(prev, edits, aircraftList = null) {
 
   // ยอดที่แก้ในตาราง (รวมช่องที่ disabled เพราะยังโชว์ค่าอยู่ → ต้องคงไว้)
   for (const e of edits?.duties || []) {
-    const v = num(e.hours);
-    if (!e.id || !e.duty || v <= 0) continue;
+    if (!e.id || !e.duty) continue;
+    const v = readEdit(e.hours, `byAircraftDuty.${e.id}.${e.duty}`);
+    if (v == null || v <= 0) continue;
+    const duty = upper(e.duty);
     t.byAircraftDuty[e.id] ||= {};
-    t.byAircraftDuty[e.id][e.duty] = addHours(t.byAircraftDuty[e.id][e.duty] || 0, v);
+    // ใช้ max แทนบวกกัน เผื่อช่องเดียวถูกส่งซ้ำ
+    t.byAircraftDuty[e.id][duty] = Math.max(t.byAircraftDuty[e.id][duty] || 0, v);
+  }
+  // byType ที่มีอยู่โดยไม่มี duty break down (เช่น SIM จาก Excel) ต้องไม่หายตอนเปิด/บันทึก dialog
+  for (const [id, value] of Object.entries(previous.byType)) {
+    if (!known.has(id)) continue;
+    const hasBreakdown = Object.keys(previous.byAircraftDuty[id] || {}).length > 0
+      || Object.keys(previous.byTypeDuty).some((k) => k.startsWith(`${id}|`));
+    if (!hasBreakdown) t.byType[id] = Math.max(t.byType[id] || 0, value);
   }
   for (const [id, duties] of Object.entries(t.byAircraftDuty)) {
-    t.byType[id] = round(Object.values(duties).reduce((s, v) => addHours(s, num(v)), 0));
+    const sum = round(Object.values(duties).reduce((s, v) => addHours(s, num(v)), 0));
+    t.byType[id] = Math.max(t.byType[id] || 0, sum);
     for (const [duty, value] of Object.entries(duties)) t.byTypeDuty[`${id}|${duty}`] = value;
   }
 
-  const condSums = Object.fromEntries(CONDS.map((c) => [c.key, 0]));
   const visiblePrev = Object.fromEntries(CONDS.map((c) => [c.key, 0]));
   for (const [id, conds] of Object.entries(previous.byAircraftCondition)) {
     if (!known.has(id)) continue;
@@ -693,20 +767,31 @@ export function mergeOpeningEdits(prev, edits, aircraftList = null) {
   }
   const hiddenScalar = Object.fromEntries(CONDS.map((c) => [c.key, round(Math.max(0, num(previous[c.key]) - visiblePrev[c.key]))]));
   for (const e of edits?.conditions || []) {
-    const v = num(e.hours);
-    if (!e.id || !CONDS.some((c) => c.key === e.key) || v <= 0) continue;
+    if (!e.id || !CONDS.some((c) => c.key === e.key)) continue;
+    const v = readEdit(e.hours, `byAircraftCondition.${e.id}.${e.key}`);
+    if (v == null || v <= 0) continue;
     t.byAircraftCondition[e.id] ||= {};
-    t.byAircraftCondition[e.id][e.key] = addHours(t.byAircraftCondition[e.id][e.key] || 0, v);
-    condSums[e.key] = addHours(condSums[e.key], v);
+    t.byAircraftCondition[e.id][e.key] = Math.max(t.byAircraftCondition[e.id][e.key] || 0, v);
   }
 
   const general = edits?.general || {};
-  for (const k of ['hours', 'loggedHours', 'single', 'multi']) t[k] = num(general[k]);
+  for (const k of ['loggedHours', 'single', 'multi']) t[k] = num(general[k]);
+  t.hours = num(general.hours);
   for (const c of CONDS) {
-    const input = num(general[c.key]);
-    t[c.key] = condSums[c.key] > 0
-      ? round(condSums[c.key] + hiddenScalar[c.key])
-      : Math.max(input, hiddenScalar[c.key]);
+    const knownSum = round(Object.entries(t.byAircraftCondition).reduce((s, [id, m]) => known.has(id) ? addHours(s, num(m?.[c.key])) : s, 0));
+    const hiddenSum = round(Object.entries(t.byAircraftCondition).reduce((s, [id, m]) => !known.has(id) ? addHours(s, num(m?.[c.key])) : s, 0));
+    const submittedForThisKey = (edits?.conditions || []).some((e) => e.key === c.key && known.has(e.id) && num(e.hours) > 0);
+    // hiddenScalar คือส่วนของยอดรวมที่อยู่นอกตารางที่เห็นอยู่แล้ว (แบบที่ 9+)
+    // byAircraftCondition ของแบบที่ไม่โชว์ก็คือส่วนนั้น → ห้ามบวกซ้ำกับ hiddenScalar
+    const hiddenResidual = round(Math.max(hiddenSum, hiddenScalar[c.key]));
+    if (visiblePrev[c.key] > 0 && !submittedForThisKey) {
+      // ผู้ใช้ล้างค่าทุกช่องของแบบที่โชว์อยู่ → อย่าให้ยอดรวมเก่าค้าง
+      t[c.key] = hiddenResidual;
+    } else if (knownSum > 0) {
+      t[c.key] = round(knownSum + hiddenResidual);
+    } else {
+      t[c.key] = round(Math.max(num(general[c.key]), hiddenResidual));
+    }
   }
 
   const sumTypes = round(Object.values(t.byType).reduce((s, v) => addHours(s, v), 0));
@@ -714,8 +799,11 @@ export function mergeOpeningEdits(prev, edits, aircraftList = null) {
     idx.byId.get(id)?.kind === 'sim' ? addHours(s, num(duties.SP)) : s, 0));
   t.sim = round(Object.entries(t.byType).reduce((s, [id, v]) => idx.byId.get(id)?.kind === 'sim' ? addHours(s, v) : s, 0));
   const simNonSp = Math.max(0, round(t.sim - simReal));
+  const hasDutyEdits = (edits?.duties || []).some((e) => e.id && e.duty && num(e.hours) > 0);
+  // ตาราง duty คือแหล่งความจริง → ปรับ hours ตามที่แก้ (ห้ามปล่อย scalar เก่าค้าง)
+  if (hasDutyEdits) t.hours = Math.max(0, round(sumTypes - simNonSp));
   if (!t.hours) t.hours = Math.max(0, round(sumTypes - simNonSp));
-  t.loggedHours = round(t.hours + simNonSp);
+  t.loggedHours = Math.max(round(num(general.loggedHours)), round(t.hours + simNonSp));
   if (!t.single && !t.multi) {
     for (const [id, v] of Object.entries(t.byType)) {
       const kind = idx.byId.get(id)?.kind;
@@ -723,14 +811,17 @@ export function mergeOpeningEdits(prev, edits, aircraftList = null) {
       if (kind === 'multi') t.multi = addHours(t.multi, v);
     }
   }
+  if (invalid.length) t._dataIssues = invalid;
   return sanitizeOpening(t, list);
 }
 
 // ใช้ตัดสินใจว่ามีข้อมูลยอดยกมาอยู่จริงไหม (รวมกรณีมีแต่สภาพการบินแยกตามแบบ)
 export function hasOpeningData(o) {
   if (!o || typeof o !== 'object') return false;
-  if (num(o.hours) > 0 || (Array.isArray(o._dataIssues) && o._dataIssues.length)) return true;
-  if (Object.keys(o.byType || {}).length || Object.keys(o.byTypeDuty || {}).length || Object.keys(o.byAircraftCondition || {}).length) return true;
+  if (num(o.hours) > 0 || num(o.loggedHours) > 0 || (Array.isArray(o._dataIssues) && o._dataIssues.length)) return true;
+  const hasPositive = (map) => Object.values(map && typeof map === 'object' ? map : {}).some((v) =>
+    v && typeof v === 'object' ? Object.values(v).some((x) => num(x) > 0) : num(v) > 0);
+  if (hasPositive(o.byType) || hasPositive(o.byTypeDuty) || hasPositive(o.byAircraftDuty) || hasPositive(o.byAircraftCondition)) return true;
   return CONDS.some((c) => num(o[c.key]) > 0);
 }
 
@@ -817,7 +908,11 @@ export function prepareMigrationV2({ aircraft = DEFAULT_AIRCRAFT, flights = [], 
   };
 }
 
-export const flightKey = (f) => [f.date, f.type, f.number, f.dep, f.dest, f.duty, num(f.hours)].join('|');
+// กันกรณีแบบอากาศยานคนละลำแต่ชื่อเดียวกันถูกตัดทิ้งเป็น duplicate
+export const flightKey = (f) => [
+  f.date, f.type, f.aircraftId || '', f.number, f.dep, f.dest, f.duty, num(f.hours),
+  ...CONDS.map((c) => num(f[c.key])),
+].join('|');
 
 export function filterNew(existing, incoming) {
   const seen = new Map();

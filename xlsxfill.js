@@ -2,7 +2,7 @@
 // แก้เฉพาะค่าในช่องข้อมูล สูตร/สี/เส้น/dropdown ของต้นฉบับอยู่ครบ ไม่ใช้ DOM จึงทดสอบด้วย Node ได้
 import {
   AIRCRAFT, CONDS, DUTIES, PAGE_SIZE, addTotals, getAircraft, isDefaultAircraft,
-  isRealFlight, isValidHourIncrement, num, resolveAircraft,
+  isRealFlight, isValidHourIncrement, num, parseDateText, resolveAircraft,
 } from './logic.js';
 
 export const MAX_PAGES = 200;
@@ -24,9 +24,13 @@ export function colLetters(n) {
 
 const CELL_MAX = 30000; // Excel รับข้อความในเซลล์ได้ไม่เกิน 32,767 ตัวอักษร
 const xmlEsc = (s) => String(s).slice(0, CELL_MAX).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '');
+// สตริงในสูตร Excel ใช้ "..." และเขียน " ภายในด้วย "" (ไม่ใช้ &quot; เพราะ formulaCell ใช้ xmlEsc อีกชั้น)
+const fq = (x) => `"${String(x ?? '').replace(/"/g, '""')}"`;
 
 export function isoToSerial(iso) {
-  const [y, m, d] = iso.split('-').map(Number);
+  const text = parseDateText(iso);
+  if (!text) return 0;
+  const [y, m, d] = text.split('-').map(Number);
   return Math.round(Date.UTC(y, m - 1, d) / 86400000) + 25569;
 }
 
@@ -129,6 +133,8 @@ export function openingValues(o, aircraft = null) {
   const put = (col, x) => { v[`${col}23`] = num(x); };
   // I23 = ยอดยกมา "ชั่วโมงบินจริง"; J/K ไม่รวม SIM อยู่แล้ว
   put('I', t.hours); put('J', t.single); put('K', t.multi);
+  // ยอด SIM ยกมาเขียนผ่าน slot จริงของแบบ (L:S = slot 1..8) ด้านล่างนี้
+  // ห้ามเขียนทับ S23 เพราะ S คือ slot ที่ 8 ไม่ใช่คอลัมน์ยอดรวม SIM เสมอไป
   const val = (a, duty) => {
     if (!a) return 0;
     const byId = duty ? t.byAircraftDuty?.[a.id]?.[duty] : t.byType?.[a.id];
@@ -169,7 +175,7 @@ export function openingValues(o, aircraft = null) {
 const TPL_NAMES = ['AW139', 'AW149', 'AS550', 'BELL212', 'UH1', 'H269', 'EN48', 'SIM']; // ชื่อในสูตร
 const TPL_HEADERS = ['AW139', 'AW149', 'AS550', 'Bell212', 'UH1', 'H269', 'EN48', 'SIM']; // ชื่อในหัวคอลัมน์
 const UNUSED = '?'; // ช่องที่ไม่ได้ใช้: ชื่อที่ไม่มีทางตรงกับเที่ยวบินใด
-const q = (x) => `&quot;${x}&quot;`;
+const q = (x) => fq(x);
 const F_OPEN = '<f(?:\\s[^>]*[^/>])?>'; // แท็ก <f> ที่มีเนื้อหา (ไม่ใช่ <f .../> ของสูตรร่วม)
 
 // เปลี่ยนชื่อในสูตรทุกที่พร้อมกัน (ผ่านโทเค็น กันกรณีสลับชื่อกันระหว่างช่อง)
@@ -179,10 +185,10 @@ export function renameFormulaNames(xml, slotNames) {
     // แม่แบบ (หลัง Excel re-save) เก็บ string literal ในสูตรเป็น "NAME" (ไม่ใช่ &quot;NAME&quot;)
     // รองรับทั้งสอง encoding เพื่อไม่ให้การเปลี่ยนชื่อแบบกลายเป็น no-op
     TPL_NAMES.forEach((old, i) => {
+      b = b.split(`&quot;${old}&quot;`).join(`\uE000${i}\uE000`);
       b = b.split(q(old)).join(`\uE000${i}\uE000`);
-      b = b.split(`"${old}"`).join(`\uE000${i}\uE000`);
     });
-    slotNames.forEach((nw, i) => { b = b.split(`\uE000${i}\uE000`).join(q(xmlEsc(nw))); });
+    slotNames.forEach((nw, i) => { b = b.split(`\uE000${i}\uE000`).join(q(nw)); });
     return a + b + z;
   });
 }
@@ -200,7 +206,7 @@ export function retargetSimHoursColumn(xml) {
 }
 
 const engineFormula = (names, r) =>
-  (names.length ? `IF(OR(${names.map((n) => `C${r}=${q(xmlEsc(n))}`).join(',')}), I${r},${q('-')})` : `IF(FALSE, I${r},${q('-')})`);
+  (names.length ? `IF(OR(${names.map((n) => `C${r}=${q(n)}`).join(',')}), I${r},${q('-')})` : `IF(FALSE, I${r},${q('-')})`);
 
 // ชั่วโมงบินเป็นตัวเลข Decimal Hours ไม่ใช่รายการ dropdown แบบเพิ่มทีละ 0.1
 export function retargetHoursValidation(xml) {
@@ -252,12 +258,17 @@ function setSummaryCell(xml, ref, spec) {
   let out;
   if (!spec) out = `<c r="${ref}"${s}/>`;
   else if (spec.text !== undefined) out = `<c r="${ref}"${s} t="inlineStr"><is><t xml:space="preserve">${xmlEsc(spec.text)}</t></is></c>`;
-  else out = `<c r="${ref}"${s}><f>${spec.f}</f></c>`;
+  else {
+    // แม่แบบใช้ shared formula (Q5:Q19 si=0) → ต้องตัด t/ref/si ออกทุกครั้งที่เขียนทับ
+    // ไม่เช่นนั้น Q13:Q19 ที่ยังเป็น follower จะเหลือ but ไม่มี master → Excel แจ้ง repair
+    out = `<c r="${ref}"${s}><f>${spec.f}</f></c>`;
+  }
   return xml.replace(m[0], () => out);
 }
 
-// P0-4: คอลัมน์ engine ของแม่แบบ = N:SIM, O:SINGLE, P:MULTI (ไม่ใช่ M/N/O)
-const SIM_TOTAL_REF = `'${LAST_SHEET}'!S24`;
+// P0-4: คอลัมน์ engine ของ Summary = N:SIM, O:SINGLE, P:MULTI (ไม่ใช่ M/N/O)
+// แม่แบบอ้าง S24 เพราะ SIM อยู่ slot สุดท้าย; config v2 ย้าย slot ได้ → ต้องคำนวณจากตำแหน่งจริง
+const engineSlotRef = (slotIndex) => `'${LAST_SHEET}'!${colLetters(colNum('L') + slotIndex)}24`;
 
 export function rebuildSummary(xml, aircraft) {
   const simRows = [];
@@ -279,7 +290,7 @@ export function rebuildSummary(xml, aircraft) {
       const engineCol = a.kind === 'sim' ? 'N' : a.kind === 'single' ? 'O' : a.kind === 'multi' ? 'P' : null;
       if (engineCol) {
         cells[engineCol] = a.kind === 'sim'
-          ? { f: SIM_TOTAL_REF }
+          ? { f: engineSlotRef(k) }
           : { f: `SUM(C${r}:H${r})` };
       }
       if (a.kind === 'sim') {
@@ -308,6 +319,8 @@ export function rebuildSummary(xml, aircraft) {
     const r = 5 + k;
     xml = setSummaryCell(xml, `Q${r}`, { f: aircraft[k]?.kind === 'sim' ? `H${r}` : `SUM(C${r}:H${r})` });
   }
+  // Q13:Q19 เป็น follower ของ shared formula เดิม → เขียนให้เป็นสูตรปกติเพื่อไม่ให้ค้าง si ที่ไม่มี master
+  for (let r = 13; r <= 19; r++) xml = setSummaryCell(xml, `Q${r}`, { f: `SUM(C${r}:H${r})` });
   // ยอดรวมตามหน้าที่ (แถว 20) ต้องหักแถว SIM ออก — ไม่นำ SIM ไปบวกกับชั่วโมงบินเครื่องจริง
   for (const col of 'CDEFGH') {
     const minus = simRows.length ? simRows.map((r) => `-${col}${r}`).join('') : '';
@@ -315,7 +328,7 @@ export function rebuildSummary(xml, aircraft) {
   }
   // Q20 (คอลัมน์ TOTAL = "ชั่วโมงบินรวม") = ชั่วโมงบินจริงทั้งหมด
   // = single/multi (O20:P20) + เฉพาะ SP ของ SIM (นับเป็นชั่วโมงบินจริงตั้งแต่เป็นนักเรียน)
-  // คอลัมน์ N ยังอ้าง S24 เหมือนเดิม (ยอด SIM เต็ม/logged hours)
+  // คอลัมน์ N ของแถว SIM อ้าง slot จริงของแบบ (ดู engineSlotRef) — ยอด SIM เต็ม/logged hours ยังอยู่
   xml = setSummaryCell(xml, 'Q20', { f: `SUM(${'O20:P20'.concat(simSpRefs.length ? `,${simSpRefs.join(',')}` : '')})` });
   return xml;
 }
@@ -418,9 +431,9 @@ const xEscAttr = (s) => xmlEsc(s).replace(/"/g, '&quot;');
 const inlineCell = (ref, value, style='') => `<c r="${ref}"${style} t="inlineStr"><is><t xml:space="preserve">${xmlEsc(value ?? '')}</t></is></c>`;
 const numberCell = (ref, value, style='') => `<c r="${ref}"${style}><v>${excelNumber(value)}</v></c>`;
 const formulaCell = (ref, formula, style='') => `<c r="${ref}"${style}><f>${xmlEsc(formula)}</f></c>`;
-function worksheetXml(rows, lastCol, lastRow) {
+function worksheetXml(rows, lastCol, lastRow, colsXml = '') {
   const body = rows.map((cells, i) => `<row r="${i+1}">${cells.join('')}</row>`).join('');
-  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><dimension ref="A1:${lastCol}${lastRow}"/><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><sheetFormatPr defaultRowHeight="18"/><sheetData>${body}</sheetData><autoFilter ref="A1:${lastCol}${lastRow}"/><pageMargins left="0.25" right="0.25" top="0.5" bottom="0.5" header="0.2" footer="0.2"/></worksheet>`;
+  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><dimension ref="A1:${lastCol}${lastRow}"/><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><sheetFormatPr defaultRowHeight="18"/>${colsXml}<sheetData>${body}</sheetData><autoFilter ref="A1:${lastCol}${lastRow}"/><pageMargins left="0.25" right="0.25" top="0.5" bottom="0.5" header="0.2" footer="0.2"/></worksheet>`;
 }
 function registerSheet(workbookXml, relsXml, contentTypesXml, name, target) {
   const sheetIds = [...workbookXml.matchAll(/<sheet\b[^>]*sheetId="(\d+)"/g)].map(m => Number(m[1]));
@@ -434,19 +447,34 @@ function registerSheet(workbookXml, relsXml, contentTypesXml, name, target) {
   contentTypesXml = contentTypesXml.replace('</Types>', `<Override PartName="/${target}" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>`);
   return { workbookXml, relsXml, contentTypesXml };
 }
-function formulaForDuty(aircraftIdCell, dutyCell, hoursCol = 'I') {
-  const parts = [];
-  for (let n=1; n<=MAX_PAGES; n++) {
-    const sh = `'S${n}'`;
-    // Aggregate by stable Aircraft ID, not the editable display name.
-    // SIM ใช้ DG (ชั่วโมงที่กรอกทั้งหมด) เพื่อยังเห็นยอดจำลองแม้ไม่นับเป็นชั่วโมงบินจริง
-    // DF=1 excludes invalid precision values even if this module is called outside the UI guard.
-    parts.push(`SUMIFS(${sh}!$${hoursCol}$4:$${hoursCol}$21,${sh}!$DE$4:$DE$21,$${aircraftIdCell},${sh}!$H$4:$H$21,$${dutyCell},${sh}!$DF$4:$DF$21,1)`);
+// Excel จำกัดสูตรให้สั้นกว่า 8,192 ตัวอักษร → ห้ามรวม 200 SUMIFS ในสูตรเดียว
+// แบ่งเป็นชุดละ 40 ชีต เก็บในคอลัมน์ตัวช่วย I:M แล้วค่อย SUM อีกทีที่ E
+const SHEETS_PER_CHUNK = 40;
+function formulaChunksForDuty(aircraftIdCell, dutyCell, hoursCol = 'I') {
+  const chunks = [];
+  for (let start = 1; start <= MAX_PAGES; start += SHEETS_PER_CHUNK) {
+    const end = Math.min(MAX_PAGES, start + SHEETS_PER_CHUNK - 1);
+    const parts = [];
+    for (let n = start; n <= end; n++) {
+      const sh = `'S${n}'`;
+      // Aggregate by stable Aircraft ID, not the editable display name.
+      // SIM ใช้ DG (ชั่วโมงที่กรอกทั้งหมด) เพื่อยังเห็นยอดจำลองแม้ไม่นับเป็นชั่วโมงบินจริง
+      // DF=1 excludes invalid precision values even if this module is called outside the UI guard.
+      parts.push(`SUMIFS(${sh}!$${hoursCol}$4:$${hoursCol}$21,${sh}!$DE$4:$DE$21,$${aircraftIdCell},${sh}!$H$4:$H$21,$${dutyCell},${sh}!$DF$4:$DF$21,1)`);
+    }
+    chunks.push(parts.join('+'));
   }
-  return parts.join('+');
+  return chunks;
 }
+const HELPER_COLS = ['I', 'J', 'K', 'L', 'M']; // 5 ชุด × 40 ชีต = 200
+const HELPER_COLS_XML = '<col min="9" max="13" width="0" hidden="1" customWidth="1"/>';
 export function buildDynamicAircraftSummary(aircraft, opening = null, flights = []) {
-  const rows = [[inlineCell('A1','Aircraft'),inlineCell('B1','Kind'),inlineCell('C1','Flight Duty'),inlineCell('D1','Opening Balance (h)'),inlineCell('E1','Flight Hours (h)'),inlineCell('F1','Total Hours (h)')]];
+  const rows = [[
+    inlineCell('A1','Aircraft'), inlineCell('B1','Kind'), inlineCell('C1','Flight Duty'),
+    inlineCell('D1','Opening Balance (h)'), inlineCell('E1','Flight Hours (h)'), inlineCell('F1','Total Hours (h)'),
+    inlineCell('G1','Aircraft ID'), inlineCell('H1','Aircraft Type List'),
+    ...HELPER_COLS.map((c) => inlineCell(`${c}1`, 'Part')),
+  ]];
   let r = 2;
   const idx = {
     byId: new Map((aircraft || []).map((a) => [a.id, a])),
@@ -460,13 +488,12 @@ export function buildDynamicAircraftSummary(aircraft, opening = null, flights = 
       const belongs = resolveAircraft(f, idx)?.id === a.id;
       if (belongs && f.duty) dutySet.add(f.duty);
     }
-    for (const [key, value] of Object.entries(openingByType)) {
+    for (const key of Object.keys(openingByType)) {
       const split = key.lastIndexOf('|');
+      if (split < 0) continue;
       const ref = key.slice(0, split);
       const owner = idx.byId.get(ref) || idx.byName.get(String(ref).trim().toUpperCase());
-      if (owner?.id === a.id) dutySet.add(key.slice(split + 1));
-      else if (ref === a.name) dutySet.add(key.slice(split + 1));
-      void value;
+      if (owner?.id === a.id || ref === a.name) dutySet.add(key.slice(split + 1));
     }
     for (const duty of Object.keys(openingById[a.id] || {})) dutySet.add(duty);
     for (const duty of dutySet) {
@@ -476,18 +503,19 @@ export function buildDynamicAircraftSummary(aircraft, opening = null, flights = 
         ?? 0);
       const ar = String(r);
       const hoursCol = a.kind === 'sim' ? 'DG' : 'I';
+      const chunks = formulaChunksForDuty(`G${ar}`, `C${ar}`, hoursCol);
       rows.push([
         inlineCell(`A${r}`,a.name), inlineCell(`B${r}`,a.kind), inlineCell(`C${r}`,duty),
-        numberCell(`D${r}`,open), formulaCell(`E${r}`,formulaForDuty('G'+ar,'C'+ar,hoursCol)), formulaCell(`F${r}`,`D${r}+E${r}`),
-        inlineCell(`G${r}`,a.id || ''),
+        numberCell(`D${r}`,open), formulaCell(`E${r}`,`SUM(${HELPER_COLS[0]}${r}:${HELPER_COLS[HELPER_COLS.length-1]}${r})`),
+        formulaCell(`F${r}`,`D${r}+E${r}`),
+        inlineCell(`G${r}`,a.id || ''), inlineCell(`H${r}`,a.name),
+        ...HELPER_COLS.map((col, i) => formulaCell(`${col}${r}`, chunks[i] || '0')),
       ]);
       r++;
     }
   }
   if (r === 2) rows.push([inlineCell('A2','No aircraft configured')]);
-  rows[0].push(inlineCell('G1','Aircraft ID'), inlineCell('H1','Aircraft Type List'));
-  (aircraft || []).forEach((a,i) => rows[i+1].push(inlineCell(`H${i+2}`,a.name)));
-  return worksheetXml(rows,'H',Math.max(r-1,(aircraft||[]).length+1));
+  return worksheetXml(rows, 'M', Math.max(r-1,(aircraft||[]).length+1), HELPER_COLS_XML);
 }
 export function buildDynamicDataQuality(flights, opening = null) {
   const rows = [[inlineCell('A1','Record'),inlineCell('B1','Aircraft'),inlineCell('C1','Date / Field'),inlineCell('D1','Issue Code'),inlineCell('E1','Original Value')]];

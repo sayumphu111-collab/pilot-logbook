@@ -1,12 +1,12 @@
 # Pilot Logbook B1 — Data Model v2 Development Build
 
-สถานะ: Development build ที่ผ่านการทดสอบ **51/51** และส่งออก Excel ได้แล้ว ยังไม่ประกาศเป็น Production แบบสมบูรณ์ — ยังรองาน P2-1 (คุมสิทธิ์ Firestore) และการทดสอบ end-to-end บน Firebase project จริง
+สถานะ: Development build ที่ผ่านการทดสอบ **63/63** และส่งออก Excel ได้แล้ว ยังไม่ประกาศเป็น Production แบบสมบูรณ์ — ยังรองาน P2-1 (คุมสิทธิ์ Firestore) และการทดสอบ end-to-end บน Firebase project จริง
 
 ## สรุปแพตช์ล่าสุด
 
 - **โมเดล SIM:** แยก `hours` (ชั่วโมงบินจริง) ออกจาก `loggedHours` (ชั่วโมงที่กรอกทั้งหมด) SIM หน้าที่ `SP` นับเป็นชั่วโมงบินจริงตั้งแต่เป็นนักเรียน; SIM หน้าที่ `CP/PI`, `PC`, `MP`, `IP` อยู่ในยอดจำลอง/ยอดที่กรอก แต่ไม่นับเข้า `hours`, ยอดต่อหน้า หรือ `Q`
 - **หน้าสรุปในแอป:** แสดงยอด SIM แยกตามหน้าที่เป็นหมายเหตุใต้ตารางเดิม ไม่เพิ่มตารางใหม่ และไม่นำ SIM นอก `SP` ไปบวกกับชั่วโมงเครื่องจริง
-- **Excel `Summary`:** แถว SIM แสดงทุก Duty แยกกัน; แถว 20 หักแถว SIM ออก; `Q20 = SUM(O20:P20,H12)` ตรงกับชั่วโมงบินรวมในแอป; `N12 = 'S200'!S24` ยังเป็นยอด SIM เต็ม; คอลัมน์ซ่อน `DG` เก็บ logged hours
+- **Excel `Summary`:** แถว SIM แสดงทุก Duty แยกกัน; แถว 20 หักแถว SIM ออก; `Q20 = SUM(O20:P20,H12)` ตรงกับชั่วโมงบินรวมในแอป; คอลัมน์ `N` ของแถว SIM อ้าง slot จริงของแบบ (`'S200'!{L+slot}24`) ไม่ใช่ `S24` คงที่; คอลัมน์ซ่อน `DG` เก็บ logged hours
 - **P0:** แก้เคสออฟไลน์แล้วบันทึกแล้วหายหลัง refresh (`list.map(L.sanitizeFlight)` ส่ง `index` เป็น aircraft list) และแยกสถานะ `error` ออกจาก `offline` ใน `backend.js` (ใช้ `onSnapshot()` แบบไม่ถอด)
 - **P1-1/2/3:** ใช้ `aircraftId` เป็น primary key; ยอดยกมาขัดกันขึ้น `OPENING_CONFLICT`; เติม `ord` ที่หายและให้ `sortFlights()` fallback `date → id`
 - **ตาราง Excel:** เปลี่ยนสีพื้นหลังแถว 11 ของ `Summary` ให้ตรงกับแถว 13 ครบ `B:Q` โดยยังคงสูตรเดิม
@@ -16,10 +16,11 @@
 - **สรุปสภาพการบินต่อแบบอากาศยาน (ข้อมูลยังอยู่ในโมเดล/Excel):** `addFlight()` รวมสภาพการบินของแต่ละเที่ยวบินเข้า `byAircraftCondition` (รวม SIM ทุกหน้าที่ตามที่ Excel นับ); ยอดรวม = ยอดยกมา + เที่ยวบิน และตรงกับ `Summary!I:M` (อ้าง S200 slot เดียวกับ duty/engine) — **ถอดตาราง “สภาพการบินตามแบบอากาศยาน” ออกจากหน้าสรุปตามคำขอ** (ดู/แก้ได้ในหน้าต่างยอดยกมาและใน Excel แทน); `conditionBreakdown()` ยังใช้ทดสอบอยู่
 - **ตรวจสอบยอดยกมาหลังนำเข้า Excel:** `sanitizeOpening()` คำนวณ Single/Multi จากยอดตามแบบทันที (ไม่ต้องรอกดบันทึก); เพิ่ม `mergeOpeningEdits()` ใช้ตอนบันทึกจาก dialog — คงแบบอากาศยาน/หน้าที่/สภาพการบินที่ไม่โชว์ในตารางไว้ และไม่เขียนทับยอดรวมที่มากกว่าผลรวม slot; dialog แจ้งแบบที่คงไว้แต่แก้ไม่ได้; ทดสอบ round-trip ส่งออก→นำเข้า→เปิด dialog→บันทึก
 - **ตรวจซ้ำตารางสภาพการบินยกมาว่างหลังนำเข้า (แก้ความมั่วจาก v18):** ถอยการ “จัดสรรยอดรวมตามสัดส่วน” ออก — เป็นการเดาค่าที่ผู้ใช้ไม่ได้กรอก ทำให้ตารางมีตัวเลขปลอม; กลับมาเก็บเฉพาะสิ่งที่ไฟล์มีจริง: `T:X` = ยอดรวม, `BQ:DD` = ยอดแยกตามแบบ; หน้าคอนเฟิร์ม/หน้าต่างยอดยกมาแจ้งชัดว่าไฟล์มีเฉพาะยอดรวมและช่องแยกแบบว่าง (ยอดรวมใน `Summary!I:M` ยังถูกต้อง); คงการอ่านแถว 23 ด้วย `aircraftId` ของรายการที่จะใช้จริง (ไม่ใช่ config เดิม) ส่วนการทดสอบ round-trip ยังผ่าน
-- **หน้าตั้งค่า:** เพิ่มการ์ด “เวอร์ชันแอป” แสดง `Pilot Logbook 2.1.1-dev-v21 · Data Model v2` ที่ด้านบนสุด เพื่อให้ทราบว่ากำลังใช้แพ็กเกจไหน
+- **หน้าตั้งค่า:** เพิ่มการ์ด “เวอร์ชันแอป” แสดง `Pilot Logbook 2.1.1-dev-v22 · Data Model v2` ที่ด้านบนสุด เพื่อให้ทราบว่ากำลังใช้แพ็กเกจไหน
 - **แม่แบบ 200 หน้า:** ขยาย `template.xlsx` เป็น `Summary` + `S1`–`S200` (3,600 เที่ยวบิน); โคลน `S50` เป็น `S51`–`S200` โดยเปลี่ยนสูตรยอดยกมาจาก `'S49'!` เป็น `'S(n-1)'!` ต่อเนื่อง; อัปเดต unique id ของแต่ละชีต; ลบ `calcChain.xml` เดิม (ใช้ `fullCalcOnLoad` แทน) เพราะ chain ของ 50 ชีตใช้กับ 200 ชีตไม่ได้
-- **Summary ตามหน้าสุดท้าย:** `MAX_PAGES=200` และทุกสูตรสะสมที่เคยอ้าง `'S50'!` ถูกเปลี่ยนเป็น `'S200'!` (duty, engine, condition slot, และ `I20:M20` ที่อ้าง `T:X`); `formulaForDuty()` ใน `Aircraft Summary` รวมทุกชีต `S1`–`S200`
-- **แพ็กเกจ:** rezip `template.xlsx` ให้ใช้ entry path แบบ `/` (`xl/workbook.xml`) เพื่อให้ JSZip/open export ไม่ขึ้น `Not found`; `sw.js` บั้มป์เป็น `pilot-logbook-v21-template-200-pages`
+- **Summary ตามหน้าสุดท้าย:** `MAX_PAGES=200` และทุกสูตรสะสมที่เคยอ้าง `'S50'!` ถูกเปลี่ยนเป็น `'S200'!` (duty, engine, condition slot, และ `I20:M20` ที่อ้าง `T:X`); `formulaChunksForDuty()` ใน `Aircraft Summary` รวมทุกชีต `S1`–`S200` แบบแบ่งชุด 40 ชีต
+- **แพ็กเกจ:** rezip `template.xlsx` ให้ใช้ entry path แบบ `/` (`xl/workbook.xml`) เพื่อให้ JSZip/open export ไม่ขึ้น `Not found`; `sw.js` บั้มป์เป็น `pilot-logbook-v22-audit-fixes` และลบเฉพาะแคชที่ขึ้นต้น `pilot-logbook-`
+- **ตรวจฟังก์ชันทั้งหมด (v22):** `sanitizeOpening()` canonicalize ทุก map ด้วย aircraftId และกันยอดยกมาซ้อนกัน; `mergeOpeningEdits()` คง `byType`/hours เดิมและไม่นับ hidden condition ซ้ำ; `rowToFlight()` อ่าน SIM นอก SP จาก `DG` กลับมาได้ (ส่งออก→นำเข้าไม่หาย); `formulaChunksForDuty()` แบ่งเป็นชุดละ 40 ชีตในคอลัมน์ตัวช่วย I:M ของ `Aircraft Summary` (สูตรยาวสุด ~3.8k ตัวอักษร ต่ำกว่า 8,192); `rebuildSummary()` เขียน `Q13:Q19` ให้เป็นสูตรปกติ ไม่ทิ้ง shared-formula follower; ชื่อ aircraft ที่มี `"` ถูก escape เป็น `""` ในสูตร; `isoToSerial()` กันวันที่ว่าง; ตรวจวันที่จริงด้วย `parseDateText()`; `flightKey()` รวม aircraftId; dialog ยอดยกมา/แบบอากาศยาน validate ก่อนปิด; `allowedDuties()` อ่านจาก config ปัจจุบัน; backend write ทุกจุดที่ไม่ได้ await ถูกกัน unhandled rejection; `usedAircraftCount()` รวม `byAircraftCondition`; `manifest.webmanifest` ใช้ `theme_color` ตรง `index.html`; เพิ่มสี `.chip-status.error`
 
 ## สิ่งที่เปลี่ยนแปลงตั้งแต่ Data Model v2
 
@@ -35,9 +36,9 @@
 
 คำสั่ง: `node --test tests/*.test.mjs`
 
-ผลล่าสุด: **33 tests passed, 0 failed**
+ผลล่าสุด: **63 tests passed, 0 failed**
 
-ตรวจเพิ่มเติม: hash ของ `firebase-config.js` ยังเป็น `41608F2DCC48C2A49A990C96225B656693AD551FD30CADCD07C6829B916AA131`; ตรวจ `template.xlsx` ว่า entry path เป็น `/`, มี `xl/workbook.xml` และ 51 ชีต; ตรวจสีแถว 11/13 ใน `Summary` ตรงกันและ `rebuildSummary()` ไม่เขียนทับสี
+ตรวจเพิ่มเติม: hash ของ `firebase-config.js` ยังเป็น `41608F2DCC48C2A49A990C96225B656693AD551FD30CADCD07C6829B916AA131`; ตรวจ `template.xlsx` ว่า entry path เป็น `/`, มี `xl/workbook.xml` และ 201 ชีต (`Summary` + `S1`–`S200`); ตรวจสีแถว 11/13 ใน `Summary` ตรงกันและ `rebuildSummary()` ไม่เขียนทับสี
 
 ## สิ่งที่ยังค้าง
 
@@ -52,6 +53,6 @@
 
 ## ประวัติการพัฒนา (ย่อ)
 
-- Data Model v2 เบื้องต้น: 14/14 → 19/19 → 33/33 → 37/37 → 41/41 → 44/44 → 48/48 → **51/51** ตามลำดับแพตช์
+- Data Model v2 เบื้องต้น: 14/14 → 19/19 → 33/33 → 37/37 → 41/41 → 44/44 → 48/48 → 51/51 → **63/63** ตามลำดับแพตช์
 - Dynamic Aircraft Summary เดิม aggregate ด้วยชื่อ/จำกัด 8 ช่อง → ปัจจุบันใช้ ID, hidden `DE:DF:DG` และรองรับ Aircraft/Duty เกินแม่แบบเดิม
 - Excel Summary เดิมให้ SIM เข้า C:H ทุก Duty → ปัจจุบันแยก Duty, หักแถว SIM ออกจากยอดรวม และให้ `Q20` เป็นชั่วโมงบินจริงตามโมเดล `SP`

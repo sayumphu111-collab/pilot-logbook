@@ -9,6 +9,7 @@ export const firebaseReady = !!firebaseConfig.apiKey && !String(firebaseConfig.a
 const stamp = () => Date.now();
 const stripUndefined = (o) => JSON.parse(JSON.stringify(o));
 const safeDocId = (v, fallback = 'doc') => String(v ?? '').replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 80) || fallback;
+export { safeDocId };
 
 // P0-2: สถานะซิงค์ต้องมาจาก "snapshot ปัจจุบัน" ไม่ใช่ flag ที่เคยเจอ server แล้วค้างไว้
 export const SYNC_STREAMS = ['flights', 'config', 'opening', 'quarantine'];
@@ -27,9 +28,16 @@ function createLocalBackend() {
   if (!db.quarantine || typeof db.quarantine !== 'object') db.quarantine = {};
   let cb = null;
 
+  // คืน Promise เสมอ (ไม่ throw แบบ synchronous) เพื่อให้ caller จัดการ error ได้
   const persist = () => {
-    try { localStorage.setItem(KEY, JSON.stringify(db)); } catch (e) { cb?.onError?.('พื้นที่เก็บข้อมูลของเบราว์เซอร์เต็ม — ไม่สามารถยืนยันการบันทึกได้'); throw e; }
+    try { localStorage.setItem(KEY, JSON.stringify(db)); }
+    catch (e) {
+      cb?.onError?.('พื้นที่เก็บข้อมูลของเบราว์เซอร์เต็ม — ไม่สามารถยืนยันการบันทึกได้');
+      cb?.onStatus?.('error');
+      return Promise.reject(e);
+    }
     emit();
+    return Promise.resolve();
   };
   const emit = () => {
     cb?.onFlights(Object.values(db.flights));
@@ -43,19 +51,18 @@ function createLocalBackend() {
     mode: 'local',
     start(callbacks) { cb = callbacks; cb.onUser({ local: true }); emit(); cb.onSynced?.(); },
     signIn() {}, signOut() {},
-    saveFlight(f) { db.flights[f.id] = stripUndefined(f); persist(); return Promise.resolve(); },
-    saveMany(list) { for (const f of list) db.flights[f.id] = stripUndefined(f); persist(); return Promise.resolve(); },
-    deleteFlight(id) { delete db.flights[id]; persist(); return Promise.resolve(); },
-    saveOpening(o) { db.opening = o; persist(); return Promise.resolve(); },
-    saveConfig(c) { db.config = c; persist(); return Promise.resolve(); },
+    saveFlight(f) { db.flights[f.id] = stripUndefined(f); return persist(); },
+    saveMany(list) { for (const f of list) db.flights[f.id] = stripUndefined(f); return persist(); },
+    deleteFlight(id) { delete db.flights[id]; return persist(); },
+    saveOpening(o) { db.opening = o; return persist(); },
+    saveConfig(c) { db.config = c; return persist(); },
     // P0-3: เก็บ flight ที่อ่านไม่ได้ไว้ตรวจซ่อม แทนที่จะตัดทิ้งเงียบ ๆ
     saveQuarantine(list) {
       (list || []).forEach((q, i) => { db.quarantine[safeDocId(q?.id, `unreadable_${i + 1}`)] = stripUndefined(q); });
-      persist();
-      return Promise.resolve();
+      return persist();
     },
     // P0-5: คืน Promise และลบทุกชุดข้อมูล รวม quarantine
-    deleteAll() { db = { flights: {}, opening: null, config: null, quarantine: {} }; persist(); return Promise.resolve(); },
+    deleteAll() { db = { flights: {}, opening: null, config: null, quarantine: {} }; return persist(); },
   };
 }
 
@@ -82,6 +89,8 @@ async function createFirebaseBackend() {
   const quarantineCol = () => fs.collection(db, 'users', uid, 'quarantine');
   const openingDoc = () => fs.doc(db, 'users', uid, 'meta', 'opening');
   const configDoc = () => fs.doc(db, 'users', uid, 'meta', 'config');
+  // id ของ flight มาจากข้อมูลนำเข้า/สำรองได้ → ต้องกรองก่อนใช้เป็น Firestore document id
+  const flightDoc = (id) => fs.doc(db, 'users', uid, 'flights', safeDocId(id));
 
   // P0-2: เก็บสถานะ "ล่าสุด" ของแต่ละ stream + จำนวน write ที่ยังไม่ขึ้น server
   const streams = Object.fromEntries(SYNC_STREAMS.map((k) => [k, { fromCache: null, pending: false }]));
@@ -96,9 +105,11 @@ async function createFirebaseBackend() {
     lastError = null;
   };
   const checkSynced = () => {
-    // P2-0: ถ้าเคยเจอ error ให้ค้างสถานะ "ผิดพลาด" จนกว่า snapshot จาก server จะสำเร็จ
-    if (lastError) { cb?.onStatus?.('error'); return; }
     const status = computeSyncStatus(streams, pendingOps);
+    // P2-0: ล้าง error ได้เฉพาะเมื่อทุก stream ได้ snapshot จาก server และไม่มี write ค้าง
+    // (ห้ามล้างใน onSnapshot เพราะ snapshot จากแคช/เฉพาะบาง stream ทำให้ error หายเร็วเกินไป)
+    if (status === 'synced') lastError = null;
+    if (lastError) { cb?.onStatus?.('error'); return; }
     cb?.onStatus?.(status);
     if (status === 'synced' && !notified) { notified = true; cb.onSynced?.(); }
   };
@@ -148,7 +159,6 @@ async function createFirebaseBackend() {
 
     const watch = (key, ref, onValue) => {
       unsubs.push(fs.onSnapshot(ref, { includeMetadataChanges: true }, (snap) => {
-        lastError = null;
         onValue(snap);
         streams[key].fromCache = snap.metadata.fromCache;
         streams[key].pending = snap.metadata.hasPendingWrites;
@@ -187,20 +197,20 @@ async function createFirebaseBackend() {
     },
     signOut() { return auth.signOut(fbAuth); },
     saveFlight(f) {
-      return withPending(fs.setDoc(fs.doc(db, 'users', uid, 'flights', f.id), { ...stripUndefined(f), updatedAt: stamp() }).catch((e) => { fail(e); throw e; }));
+      return withPending(fs.setDoc(flightDoc(f.id), { ...stripUndefined(f), updatedAt: stamp() }).catch((e) => { fail(e); throw e; }));
     },
     saveMany(list) {
       const writes = [];
       for (let i = 0; i < list.length; i += 400) {
         const batch = fs.writeBatch(db);
         for (const f of list.slice(i, i + 400)) {
-          batch.set(fs.doc(db, 'users', uid, 'flights', f.id), { ...stripUndefined(f), updatedAt: stamp() });
+          batch.set(flightDoc(f.id), { ...stripUndefined(f), updatedAt: stamp() });
         }
         writes.push(withPending(batch.commit().catch((e) => { fail(e); throw e; })));
       }
       return Promise.all(writes);
     },
-    deleteFlight(id) { return withPending(fs.deleteDoc(fs.doc(db, 'users', uid, 'flights', id)).catch((e) => { fail(e); throw e; })); },
+    deleteFlight(id) { return withPending(fs.deleteDoc(flightDoc(id)).catch((e) => { fail(e); throw e; })); },
     saveOpening(o) { return withPending(fs.setDoc(openingDoc(), { json: JSON.stringify(o), updatedAt: stamp() }).catch((e) => { fail(e); throw e; })); },
     saveConfig(c) { return withPending(fs.setDoc(configDoc(), { json: JSON.stringify(c), updatedAt: stamp() }).catch((e) => { fail(e); throw e; })); },
     // P0-3: flight ที่อ่านไม่ได้ถูกเก็บแยก เพื่อไม่ให้หายและยังตรวจซ่อมได้
@@ -226,7 +236,7 @@ async function createFirebaseBackend() {
 
       chunks(ids || [], 400, (part) => {
         const batch = fs.writeBatch(db);
-        for (const id of part) batch.delete(fs.doc(db, 'users', uid, 'flights', id));
+        for (const id of part) batch.delete(flightDoc(id));
         ops.push(withPending(batch.commit().catch((e) => { fail(e); throw e; })));
       });
 

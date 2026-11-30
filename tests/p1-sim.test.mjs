@@ -58,12 +58,12 @@ test('ยอดยกมาใช้ aircraftId เป็นแกนและ�
     byAircraftDuty: { sim_1: { SP: 0.5 } },
     byTypeDuty: { 'sim_1|SP': 0.7, 'SIM|CP/PI': 1.2 },
   }, config);
-  assert.ok(o._dataIssues.some((x) => x.code === 'OPENING_CONFLICT' && x.field === 'sim_1|SP'));
+  assert.ok(o._dataIssues.some((x) => x.code === 'OPENING_CONFLICT' && x.field === 'byTypeDuty.sim_1|SP'));
   assert.equal(o.byAircraftDuty.sim_1.SP, 0.5);
   assert.equal(o.byTypeDuty['sim_1|CP/PI'], 1.2);
   // SIM อยู่ช่อง index 1 ของ config → SP ถูกเขียนที่ BF+1 = BG23
   assert.equal(openingValues(o, config).BG23, 0.5);
-  assert.equal(openingValues(o, config).M23, 1.7); // รวมทุก duty ของ SIM (ไม่ใช่เฉพาะ SP)
+  assert.equal(openingValues(o, config).M23, 1.7); // SIM อยู่ slot 2 (คอลัมน์ M) → M24 = SUM(M4:M21)+M23
   setAircraft(DEFAULT_AIRCRAFT);
 });
 
@@ -124,7 +124,7 @@ test('Summary: SIM ไม่ได้อยู่แถว 12 ก็ยังต
   const out = rebuildSummary(summaryXml(), cfg); // SIM อยู่แถว 6 (index 1)
   assert.match(summaryCell(out, 'Q20'), /SUM\(O20:P20,H6\)/);
   assert.doesNotMatch(summaryCell(out, 'Q20'), /N6|N20/);
-  assert.match(summaryCell(out, 'N6'), /'S200'!S24/);
+  assert.match(summaryCell(out, 'N6'), /'S200'!M24/); // N ต้องอ้าง slot จริงของ SIM (index 1 = M) ไม่ใช่ S24 ที่เป็น slot สุดท้าย
   assert.match(summaryCell(out, 'H6'), /'S200'!BG24/); // SP ของ SIM (BF+1)
   assert.match(summaryCell(out, 'D6'), /'S200'!AA24/); // CP/PI ของ SIM แสดงแยก (Z+1)
 });

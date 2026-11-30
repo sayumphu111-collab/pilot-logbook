@@ -75,7 +75,7 @@ button { font: inherit; }
 .chip-status { font-size: .75rem; padding: 1px 10px 1px 8px; border-radius: 999px; background: rgba(255,255,255,.14); display: inline-flex; align-items: center; gap: 6px; }
 .chip-status::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
 .chip-status.synced { color: #bfe6a8; } .chip-status.pending { color: #f0d48a; }
-.chip-status.offline { color: #f4b08a; } .chip-status.local { color: #e6e0c4; }
+.chip-status.offline { color: #f4b08a; } .chip-status.local { color: #e6e0c4; } .chip-status.error { color: #ffb3b3; }
 
 .hobbs { text-align: right; }
 .hobbs-digits { display: inline-flex; gap: 2px; font-variant-numeric: tabular-nums; }

@@ -64,7 +64,7 @@ test('P0-4: legacy Summary maps SIM/SINGLE/MULTI to N/O/P and remaps conditions 
   assert.equal(cell('N5'), '<c r="N5"/>');        // SIM คอลัมน์ต้องว่างในแถว single
   assert.match(cell('P6'), /SUM\(C6:H6\)/);       // MULTI → P
   assert.equal(cell('O6'), '<c r="O6"/>');
-  assert.match(cell('N7'), /'S200'!S24/);          // SIM → N ตามแม่แบบ (ยังนับทุก duty)
+  assert.match(cell('N7'), /'S200'!N24/);          // SIM → N อ้าง slot จริง (index 2 = N) ยังนับทุก duty
   // SIM แสดงทุกหน้าที่แยกต่างหากในแถวของตัวเอง (ไม่ปนกับชั่วโมงเครื่องจริง)
   assert.match(cell('D7'), /'S200'!AB24/); // CP/PI (Z+2)
   assert.match(cell('G7'), /'S200'!AZ24/); // IP (AX+2)
@@ -101,7 +101,7 @@ test('P1-SIM: SIM แสดงทุกหน้าที่แยกต่า�
   assert.match(cell('H7'), /'S200'!BH24/);
   assert.match(cell('D7'), /'S200'!AB24/);
   assert.match(cell('G7'), /'S200'!AZ24/);
-  assert.match(cell('N7'), /'S200'!S24/);
+  assert.match(cell('N7'), /'S200'!N24/); // SIM อยู่ slot 2 (column N) → N ต้องอ้าง N24 ไม่ใช่ S24 คงที่
   // condition (NVG/Un-Aided/X-Country/IFR/IMC) ต้องอยู่ slot เดียวกับ duty (slot 2)
   // ไม่ใช่ตามลำดับแถวเดิมของแม่แบบ
   assert.match(cell('I7'), /'S200'!CI24/);

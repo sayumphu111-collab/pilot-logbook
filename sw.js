@@ -1,6 +1,6 @@
 // Service worker: เปิดแอปได้ตอนออฟไลน์ (แคชไฟล์แอป + ไลบรารีจาก CDN)
-const CACHE = 'pilot-logbook-v21-template-200-pages';
-const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'logic.js', 'xlsxfill.js', 'backend.js', 'firebase-config.js', 'manifest.webmanifest', 'template.xlsx', 'icons/icon-192.png'];
+const CACHE = 'pilot-logbook-v22-audit-fixes';
+const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'logic.js', 'xlsxfill.js', 'backend.js', 'firebase-config.js', 'manifest.webmanifest', 'template.xlsx', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-512.png'];
 const CDN_HOSTS = ['www.gstatic.com', 'cdnjs.cloudflare.com', 'fonts.googleapis.com', 'fonts.gstatic.com'];
 
 self.addEventListener('install', (e) => {
@@ -9,7 +9,8 @@ self.addEventListener('install', (e) => {
 
 self.addEventListener('activate', (e) => {
   e.waitUntil(
-    caches.keys().then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k))))
+    // ลบเฉพาะแคชของแอปนี้ — ห้ามไปลบแคชของเว็บ/แอปอื่นใน origin เดียวกัน
+    caches.keys().then((keys) => Promise.all(keys.filter((k) => k.startsWith('pilot-logbook-') && k !== CACHE).map((k) => caches.delete(k))))
       .then(() => self.clients.claim()),
   );
 });

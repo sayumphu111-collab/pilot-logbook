@@ -18,6 +18,9 @@ function toast(msg, ms = 3200) {
   toastTimer = setTimeout(() => (t.hidden = true), ms);
 }
 
+// backend ส่ง error ผ่าน onError อยู่แล้ว — ฟังก์ชันนี้กัน unhandled rejection จาก write แบบไม่ได้ await เท่านั้น
+const write = (p) => Promise.resolve(p).catch(() => {});
+
 // crypto.randomUUID ใช้ไม่ได้ใน iOS < 15.4 → สร้างเองจาก getRandomValues
 const uuid = () => (crypto.randomUUID ? crypto.randomUUID()
   : ([1e7] + -1e3 + -4e3 + -8e3 + -1e11).replace(/[018]/g, (c) => (c ^ (crypto.getRandomValues(new Uint8Array(1))[0] & (15 >> (c / 4)))).toString(16)));
@@ -82,7 +85,7 @@ const LS = {
 
 const SHORT = { xc: 'XC', nightUn: 'Night', nvg: 'NVG', ifr: 'IFR', imc: 'IMC' };
 // เลขเวอร์ชันที่โชว์ในหน้าตั้งค่า (อัปเดตพร้อม CACHE ใน sw.js ทุกครั้งที่แพ็กใหม่)
-const APP_VERSION = '2.1.1-dev-v21';
+const APP_VERSION = '2.1.1-dev-v22';
 
 // ชิปแทน dropdown (แตะง่ายบนมือถือ/ไอแพด) — ยังเก็บค่าใน <select> ที่ซ่อนไว้
 function renderChips(boxSel, selSel, values, extra = null) {
@@ -113,9 +116,10 @@ function renderTypeChips(extra = null) {
 
 // Flight Duties are configured per Aircraft; Excel compatibility is checked separately.
 function allowedDuties(type) {
-  const i = L.AIRCRAFT.indexOf(type);
-  if (i < 0) return L.DUTIES; // ไม่รู้จักแบบ → ให้เลือกได้ทุกหน้าที่
-  return L.dutiesForAircraft(type);
+  // ต้องอ่านจาก config ปัจจุบัน (可能包括แบบที่ 9+) ไม่ใช่ L.AIRCRAFT ของแม่แบบ 8 ช่อง
+  const list = L.getAircraft();
+  const a = list.find((x) => x.id === type) || L.aircraftByName(type);
+  return a ? [...a.duties] : [...L.DUTIES];
 }
 
 function renderDutyChips(extra = null) {
@@ -199,8 +203,10 @@ function setCond(key, value, auto = false) {
 function readCond(key, hours) {
   const el = condEl(key);
   if (el.querySelector('.cond-chip').getAttribute('aria-pressed') !== 'true') return 0;
-  const v = L.num(el.querySelector('input').value);
-  return v > 0 ? v : hours;
+  const raw = el.querySelector('input').value.trim();
+  // ช่องว่าง = ยังเป็นค่าอัตโนมัติ (เท่าชั่วโมงบิน); ผู้ใช้พิมพ์ 0 ชัดเจนต้องได้ 0
+  if (raw === '') return el.dataset.auto === '1' ? hours : 0;
+  return L.num(raw);
 }
 
 function syncAutoConds() {
@@ -282,10 +288,13 @@ function resetForm(keep = {}) {
 
 function readForm() {
   const hours = L.num($('#f-hours').value);
+  const selectedType = $('#f-type').value;
+  const old = state.editing ? state.flights.find((x) => x.id === state.editing) : null;
   const f = {
     date: $('#f-date').value,
-    type: $('#f-type').value,
-    aircraftId: (state.editing && state.flights.find((x) => x.id === state.editing)?.type === $('#f-type').value ? state.flights.find((x) => x.id === state.editing)?.aircraftId : null) || L.aircraftByName($('#f-type').value)?.id || null,
+    type: selectedType,
+    //  selected name ตรง config ปัจจุบัน → ใช้ id ใหม่เสมอ; ถ้าเป็นแบบเก่าที่ไม่มีใน config แล้วค่อยคง id เดิม
+    aircraftId: L.aircraftByName(selectedType)?.id || (old && flightTypeName(old) === selectedType ? old.aircraftId : null) || null,
     number: $('#f-number').value.trim(),
     dep: $('#f-dep').value.trim(),
     dest: $('#f-dest').value.trim(),
@@ -353,7 +362,7 @@ function onSubmit(e) {
   // optimistic: อัปเดต UI ทันที แล้วค่อยซิงค์ backend (snapshot จะทับค่าเดิมเมื่อมาถึง)
   applyFlightLocal(f);
   pendingSyncToast = true;
-  backend.saveFlight(f);
+  write(backend.saveFlight(f));
 
   if (!state.editing) { // จำค่าไว้เติมเที่ยวถัดไป (การแก้ไขเที่ยวเก่าไม่เปลี่ยนค่าที่จำไว้)
     const nums = LS.get('lb.nums', {});
@@ -368,14 +377,13 @@ function onSubmit(e) {
     exitEdit();
     toast(`แก้ไขเที่ยวบินแล้ว${syncHint}`, 5000);
     showView('list');
+    setTimeout(() => { btn.disabled = false; }, 400);
   } else {
     toast(`บันทึกแล้ว · ${L.fmt(f.hours)} ชม.${syncHint}`, 5000);
     resetForm(state.keep);
-    flashSaved();
+    flashSaved(); // ปุ่มจะกลับมา enabled หลัง 700ms — ไม่ตั้ง timer ซ้ำตรงนี้
     window.scrollTo({ top: 0, behavior: 'smooth' }); // ให้เห็นฟอร์มที่ล้างแล้วและตัวนับชั่วโมงที่เพิ่มขึ้น
   }
-
-  setTimeout(() => { btn.disabled = false; }, 1000);
 }
 
 function applyFlightLocal(f) {
@@ -395,7 +403,7 @@ function placeOrd(date, excludeId) {
   if (L.slotGapTooSmall(others, date)) {
     const re = L.renumber(others);
     const changed = re.filter((f, i) => f.ord !== others[i].ord);
-    if (changed.length) backend.saveMany(changed);
+    if (changed.length) write(backend.saveMany(changed));
     others = re;
   }
   return L.slotOrd(others, date);
@@ -415,18 +423,27 @@ function flashSaved() {
   }, 700);
 }
 
+// ชื่อที่โชว์ในฟอร์มต้องตรง aircraftId เสมอ — กันกรณี rename แล้ว f.type เป็นชื่อเก่า
+function flightTypeName(f) {
+  return L.getAircraft().find((x) => x.id === f?.aircraftId)?.name
+    || L.aircraftByName(f?.type)?.name
+    || f?.type || '';
+}
+
 function startEdit(id) {
   const f = state.flights.find((x) => x.id === id);
   if (!f) return;
+  const typeName = flightTypeName(f);
   state.editing = id;
+  $('#form-error').hidden = true; // อย่าโชว์ error ของการบันทึกครั้งก่อนตอนเปิดเที่ยวเก่า
   $('#form-title').textContent = `แก้ไขเที่ยวบิน · ${L.dmy(f.date)}`;
   $('#f-date').value = f.date;
-  renderTypeChips(f.type);
-  $('#f-type').value = f.type;
+  renderTypeChips(typeName);
+  $('#f-type').value = typeName;
   $('#f-number').value = f.number || '';
   // ตอนแก้เที่ยวเก่า ถ้า duty เดิมเป็น SOLO ให้ยังเห็นชิป (จะถูก validate ตอนบันทึก)
   renderDutyChips(f.duty);
-  const duties = allowedDuties(f.type);
+  const duties = allowedDuties(typeName);
   $('#f-duty').value = duties.includes(f.duty) || f.duty === 'SOLO' ? f.duty : duties[0];
   $('#f-dep').value = f.dep || '';
   $('#f-dest').value = f.dest || '';
@@ -460,7 +477,7 @@ function onDelete() {
   const f = state.flights.find((x) => x.id === state.editing);
   if (!f) return;
   if (!confirm(`ลบเที่ยวบิน ${L.dmy(f.date)} ${f.type} ${L.fmt(f.hours)} ชม. ?`)) return;
-  backend.deleteFlight(f.id);
+  write(backend.deleteFlight(f.id));
   exitEdit();
   toast('ลบเที่ยวบินแล้ว');
   showView('list');
@@ -602,8 +619,8 @@ function renderSettings() {
     ? 'โหมดในเครื่อง: ข้อมูลอยู่ในเบราว์เซอร์เครื่องนี้เท่านั้น ยังไม่ซิงค์ข้ามอุปกรณ์ (ตั้งค่า Firebase ตามคู่มือใน README)'
     : u?.email ? `เข้าสู่ระบบเป็น ${u.email} · ข้อมูลซิงค์ข้ามอุปกรณ์อัตโนมัติ` : 'ยังไม่ได้เข้าสู่ระบบ';
   $('#btn-logout').hidden = !(firebaseReady && u);
-  $('#opening-info').textContent = state.opening?.hours
-    ? `ตั้งไว้ ${L.fmt(state.opening.hours)} ชม.`
+  $('#opening-info').textContent = L.hasOpeningData(state.opening)
+    ? `ตั้งไว้ ${L.fmt(state.opening.hours)} ชม.${L.num(state.opening.hours) > 0 ? '' : ' (มีเฉพาะยอดแยกตามแบบ/สภาพการบิน)'}`
     : 'ยังไม่ได้ตั้งค่า (เริ่มนับจาก 0)';
   const issueCounts = { precision: 0, legacy: 0, unknown: 0, other: 0 };
   for (const f of state.flights) for (const issue of f._dataIssues || []) {
@@ -663,7 +680,7 @@ function openOpeningDialog() {
 function saveOpeningFromDialog() {
   const inputs = [...document.querySelectorAll('#opening-fields input:not(:disabled)')];
   const invalid = inputs.find((inp) => inp.value !== '' && !L.isValidHourIncrement(L.num(inp.value), { allowZero: true }));
-  if (invalid) { toast('ยอดยกมาต้องใช้ทศนิยม 1 ตำแหน่ง เช่น 12.3 ชั่วโมง', 5000); invalid.focus(); return; }
+  if (invalid) { toast('ยอดยกมาต้องใช้ทศนิยม 1 ตำแหน่ง เช่น 12.3 ชั่วโมง', 5000); invalid.focus(); return false; }
 
   const edits = { duties: [], conditions: [], general: {} };
   // รวมช่อง disabled ด้วย เพราะตารางยังโชว์ค่าอยู่ → ต้องคงไว้ไม่ให้หายตอนบันทึก
@@ -685,8 +702,10 @@ function saveOpeningFromDialog() {
 
   // merge กับข้อมูลเดิม → คงแบบที่ไม่โชว์ในตาราง / ยอดรวมที่มากกว่าตารางไว้
   const t = L.mergeOpeningEdits(state.opening, edits, L.getAircraft());
-  backend.saveOpening(t);
+  state.opening = t; // แก้ทันทีในหน่วยความจำ — ถ้า snapshot เก่ามาก่อนจะได้ไม่โชว์ยอดเดิม
+  write(backend.saveOpening(t));
   toast('บันทึกยอดยกมาแล้ว');
+  return true;
 }
 
 // ----- แบบอากาศยานของฉัน (Configuration v2)
@@ -737,6 +756,8 @@ function usedAircraftCount(name) {
     || (id && Object.values(state.opening.byAircraftDuty?.[id] || {}).some((v) => L.num(v) > 0))
     || L.num(state.opening.byType?.[name]) > 0
     || Object.entries(state.opening.byTypeDuty || {}).some(([k, v]) => k.startsWith(`${name}|`) && L.num(v) > 0)
+    || (id && Object.values(state.opening.byAircraftCondition?.[id] || {}).some((v) => L.num(v) > 0))
+    || Object.values(state.opening.byAircraftCondition?.[name] || {}).some((v) => L.num(v) > 0)
   )) n += 1;
   return n;
 }
@@ -755,7 +776,7 @@ function commitAircraft(list) {
       return a && kindChanges.some((k) => k.id === a.id);
     });
     const hours = L.sumFlights(affected).loggedHours;
-    if (affected.length && hours > 0 && !confirm(`เปลี่ยนชนิดเครื่องยนต์ของ ${kindChanges.map((a) => `${a.name}→${nextById.get(a.id).kind}`).join(', ')}\n\nflight ที่กระทบ ${affected.length} รายการ / ${L.fmt(hours)} ชม. จะถูกจัดหมวดใหม่ (Single/Multi/SIM)\nยอดรวมชั่วโมงบินจริงไม่เปลี่ยน เฉพาะหมวดและคอลัมน์ Excel ที่เปลี่ยน\n\nดำเนินการต่อไหม?`)) return;
+    if (affected.length && hours > 0 && !confirm(`เปลี่ยนชนิดเครื่องยนต์ของ ${kindChanges.map((a) => `${a.name}→${nextById.get(a.id).kind}`).join(', ')}\n\nflight ที่กระทบ ${affected.length} รายการ / ${L.fmt(hours)} ชม. จะถูกจัดหมวดใหม่ (Single/Multi/SIM)\nยอดรวมชั่วโมงบินจริงไม่เปลี่ยน เฉพาะหมวดและคอลัมน์ Excel ที่เปลี่ยน\n\nดำเนินการต่อไหม?`)) return false;
   }
 
   const changed = [];
@@ -764,7 +785,7 @@ function commitAircraft(list) {
     const target = f.aircraftId ? nextById.get(f.aircraftId) : next.find((a) => a.name === f.type);
     if (target && (f.type !== target.name || f.aircraftId !== target.id)) changed.push({ ...f, aircraftId: target.id, type: target.name });
   }
-  if (changed.length) backend.saveMany(changed);
+  if (changed.length) write(backend.saveMany(changed));
 
   if (state.opening) {
     // P1-2: ใช้ id เป็นแกน; rename ไม่เปลี่ยน key จึงไม่มียอดตกช่อง
@@ -784,13 +805,15 @@ function commitAircraft(list) {
       const nk = `${a?.id || ref}|${duty}`;
       byTypeDuty[nk] = (byTypeDuty[nk] || 0) + value;
     }
-    backend.saveOpening(L.sanitizeOpening({ ...o, byType, byTypeDuty, byAircraftDuty: { ...(o.byAircraftDuty || {}) } }, next));
+    write(backend.saveOpening(L.sanitizeOpening({ ...o, byType, byTypeDuty, byAircraftDuty: { ...(o.byAircraftDuty || {}) } }, next)));
   }
   L.setAircraft(next);
-  backend.saveConfig({ version: 2, v: 2, aircraft: next });
+  write(backend.saveConfig({ version: 2, v: 2, aircraft: next }));
   toast('บันทึกรายการ Aircraft และ Flight Duties แล้ว');
   renderTypeChips();
+  renderDutyChips(); // เปลี่ยนรายการ/ลำดับแล้ว → หน้าที่ที่เลือกได้ต้องอัปเดตด้วย
   renderCurrent();
+  return true;
 }
 
 function initAircraftEditor() {
@@ -824,8 +847,9 @@ function initAircraftEditor() {
     else if (b.dataset.act === 'down' && i < acDraft.length - 1) [acDraft[i + 1], acDraft[i]] = [acDraft[i], acDraft[i + 1]];
     renderAcRows();
   });
-  $('#form-aircraft').addEventListener('submit', (e) => {
-    if (e.submitter && e.submitter.value !== 'save') return;
+  // ปุ่มบันทึกเป็น type="button" → dialog จะปิดก็ต่อเมื่อ validate/commit สำเร็จเท่านั้น
+  // (กันกรณีผู้ใช้กดยกเลิก confirm แล้ว dialog หายโดยที่ยังไม่ได้เปลี่ยนข้อมูล)
+  $('#ac-save').addEventListener('click', () => {
     syncAcDraft();
     const list = acDraft.map((a, i) => ({ id: a.id || uuid(), name: a.name, kind: a.kind, duties: a.duties, active: a.active !== false, sortOrder: i + 1 }));
     let err = L.validateAircraft(list);
@@ -835,8 +859,10 @@ function initAircraftEditor() {
         if (!keptIds.has(old.id) && usedAircraftCount(old.name)) { err = `แบบ ${old.name} ยังมีข้อมูลอยู่ จึงลบถาวรไม่ได้ ให้ปิดใช้งานแทน`; break; }
       }
     }
-    if (err) { e.preventDefault(); $('#ac-error').textContent = err; $('#ac-error').hidden = false; return; }
-    commitAircraft(list);
+    if (err) { $('#ac-error').textContent = err; $('#ac-error').hidden = false; return; }
+    $('#ac-error').hidden = true;
+    if (!commitAircraft(list)) return;
+    $('#dlg-aircraft').close('save');
   });
 }
 
@@ -851,6 +877,7 @@ function applyConfig(cfg) {
   state.opening = state.rawOpening ? L.resolveOpening(state.rawOpening, list) : null;
   const editing = state.editing ? state.flights.find((x) => x.id === state.editing) : null;
   renderTypeChips(editing?.type || null);
+  renderDutyChips(editing?.duty || null);
   renderCurrent();
 }
 
@@ -900,7 +927,7 @@ async function migrateDataModelV2() {
 function maybeWelcome() {
   if (state.welcome || !state.synced || !state.user) return;
   if (state.welcomeChecked && !state.recheckWelcome) return;
-  const empty = !state.config && !state.flights.length && !state.opening?.hours;
+  const empty = !state.config && !state.flights.length && !L.hasOpeningData(state.opening);
   if (!empty) { if (!state.recheckWelcome) state.welcomeChecked = true; return; }
   state.welcomeChecked = true;
   state.recheckWelcome = false;
@@ -953,7 +980,7 @@ function renderWelcome() {
 
 function finishWelcome(next) {
   state.welcome = false;
-  if (!state.config) backend.saveConfig({ v: 1, aircraft: L.getAircraft() }); // จดว่าตั้งค่าแล้ว จะไม่แสดงหน้าต้อนรับอีก
+  if (!state.config) write(backend.saveConfig({ v: 1, aircraft: L.getAircraft() })); // จดว่าตั้งค่าแล้ว จะไม่แสดงหน้าต้อนรับอีก
   if (next === 'import') { showView('settings'); $('#file-xlsx').click(); }
   else if (next === 'opening') { showView('settings'); openOpeningDialog(); }
   else showView('add');
@@ -1016,7 +1043,7 @@ function sortByDate() {
   if (!n) { toast('เรียงตามวันที่อยู่แล้ว'); return; }
   if (!confirm(`เรียงเที่ยวบินทั้งหมดใหม่ตามวันที่ (${n} รายการจะเปลี่ยนตำแหน่ง)\n\nรายการที่ย้ายอาจข้ามหน้า ยอดรวมแต่ละหน้าและไฟล์ Excel ที่ส่งออกจะเปลี่ยนตาม แต่ยอดสะสมรวมเท่าเดิม\nแนะนำให้สำรองข้อมูล (JSON) ก่อน\n\nดำเนินการต่อไหม?`)) return;
   const changed = L.reorderByDate(sorted);
-  backend.saveMany(changed);
+  write(backend.saveMany(changed));
   toast(`เรียงตามวันที่แล้ว (${changed.length} รายการ)`);
 }
 
@@ -1062,7 +1089,7 @@ async function importXlsx(file) {
 
     // แบบอากาศยานในไฟล์ เทียบกับรายการของคุณ
     let newList = null;
-    const noData = !state.flights.length && !state.opening?.hours;
+    const noData = !state.flights.length && !L.hasOpeningData(state.opening);
     const label = (l) => l.map((a) => a.name).join(', ');
     if (noData && fileList.length && !L.sameAircraft(fileList, L.getAircraft())
       && confirm(`ไฟล์นี้ใช้แบบอากาศยาน: ${label(fileList)}\n\nตั้งเป็นรายการแบบอากาศยานของคุณไหม?\n(ถ้ากดยกเลิก จะใช้รายการปัจจุบัน: ${label(L.getAircraft())})`)) newList = fileList;
@@ -1089,13 +1116,23 @@ async function importXlsx(file) {
     }
     const unknown = [...usedTypes].filter((t) => !base.some((a) => a.name === t));
     if (unknown.length) {
-      if (!confirm(`ไฟล์มีแบบอากาศยานที่ยังไม่มีในรายการ: ${unknown.join(', ')}\n\nเพิ่มเข้ารายการให้ไหม? (ตั้งชนิดเครื่องยนต์ให้เดาเอง ปรับได้ที่ ตั้งค่า → แบบอากาศยานของฉัน)`)) return;
+      if (!confirm(`ไฟล์มีแบบอากาศยานที่ยังไม่มีในรายการ: ${unknown.join(', ')}\n\nเพิ่มเข้ารายการให้ไหม? (ตั้งชนิดเครื่องยนต์ให้เดาเอง ปรับได้ที่ ตั้งค่า → แบบอากาศยานของฉัน)`)) {
+        toast('ยกเลิกการนำเข้า — ใช้รายการ Aircraft เดิมและไม่เพิ่มแบบใหม่', 5000);
+        return;
+      }
       newList = [...base, ...unknown.map((name) => ({ id: uuid(), name, kind: L.guessKind(name), duties: [...L.DUTIES], active: true }))];
       if (nameErr(newList) || L.validateAircraft(newList)) { alert(`ชื่อแบบอากาศยานในไฟล์ใช้ไม่ได้: ${[...unknown, ...newList.map((x) => x.name)].filter((n, i, arr) => !L.NAME_RE.test(n) && arr.indexOf(n) === i).join(', ') || unknown.join(', ')}\n\nใช้ได้เฉพาะ A–Z ตัวเลข และ - . / เว้นวรรค ไม่เกิน 12 ตัว กรุณาแก้ชื่อในไฟล์แล้วนำเข้าใหม่`); return; }
     }
     if (newList && L.validateAircraft(L.normalizeAircraft(newList))) { alert(L.validateAircraft(L.normalizeAircraft(newList))); return; }
-
+    // บันทึก config ทันทีที่ผู้ใช้ตอบรับรายการจากไฟล์ — กันกรณีไม่มีข้อมูลใหม่แล้ว return เร็วเกินไป
     const importConfig = L.normalizeAircraft(newList ?? L.getAircraft());
+    if (newList) {
+      write(backend.saveConfig({ version: 2, v: 2, aircraft: importConfig }));
+      L.setAircraft(importConfig); // ใช้รายการใหม่ทันที แม้ผู้ใช้จะกดยกเลิกขั้นตอนนำเข้าหลังจากนี้
+      state.config = { v: 2, aircraft: importConfig };
+      renderTypeChips();
+      renderDutyChips();
+    }
     // rowToFlight เติม aircraftId จาก config ปัจจุบัน → ล้างก่อน เพื่อให้ name ของไฟล์เป็นตัวเลือก aircraft
     const incoming = incomingRaw.map((raw) => L.sanitizeFlight({ ...raw, aircraftId: null }, importConfig)).filter((f) => { if (!f) unreadable++; return !!f; });
     for (const f of incoming) {
@@ -1104,6 +1141,7 @@ async function importXlsx(file) {
       if (f._dataIssues?.some((x) => x.code === 'LEGACY_DUTY' || x.code === 'UNCONFIGURED_DUTY')) legacyDuties++;
       if (a) {
         f.aircraftId = a.id;
+        f.type = a.name; // ชื่อต้องตรง aircraftId เสมอ (โดยเฉพาะ duty เก่าที่อ่านจาก slot)
         f._dataIssues = (f._dataIssues || []).filter((x) => x.code !== 'UNKNOWN_AIRCRAFT' && !(x.code === 'UNCONFIGURED_DUTY' && a.duties.includes(f.duty)));
         if (!a.duties.includes(f.duty) && !f._dataIssues.some((x) => x.code === 'UNCONFIGURED_DUTY')) f._dataIssues.push({ code: 'UNCONFIGURED_DUTY', field: 'duty', value: f.duty });
       }
@@ -1135,10 +1173,10 @@ async function importXlsx(file) {
     if (!fresh.length && !opening) { toast('ไม่มีข้อมูลใหม่ให้นำเข้า'); return; }
     if (!confirm(`${lines.join('\n')}\n\nนำเข้าเลยไหม?`)) return;
 
-    if (newList) backend.saveConfig({ version: 2, v: 2, aircraft: L.normalizeAircraft(newList) });
-    if (fresh.length) backend.saveMany(fresh);
-    if (L.hasOpeningData(opening) && (!state.opening?.hours || confirm(`มียอดยกมาอยู่แล้ว (${L.fmt(state.opening.hours)} ชม.)\nแทนที่ด้วยยอดจากไฟล์ (${L.fmt(opening.hours)} ชม.) ไหม?`))) {
-      backend.saveOpening(opening);
+    if (fresh.length) write(backend.saveMany(fresh));
+    const oldOpening = L.hasOpeningData(state.opening);
+    if (L.hasOpeningData(opening) && (!oldOpening || confirm(`มียอดยกมาอยู่แล้ว (${L.fmt(state.opening.hours)} ชม.${oldOpening ? '' : ' + ยอดแยกตามแบบ'})\nแทนที่ด้วยยอดจากไฟล์ (${L.fmt(opening.hours)} ชม.) ไหม?`))) {
+      write(backend.saveOpening(opening));
     }
     toast(`นำเข้า ${fresh.length} เที่ยวบินแล้ว`);
   } catch (e) {
@@ -1213,6 +1251,7 @@ async function importJson(file) {
         const a = f.aircraftId ? activeConfig.find((item) => item.id === f.aircraftId) : activeConfig.find((item) => item.name === f.type);
         if (a) {
           f.aircraftId = a.id;
+          f.type = a.name;
           f._dataIssues = (f._dataIssues || []).filter((x) => x.code !== 'UNKNOWN_AIRCRAFT' && !(x.code === 'UNCONFIGURED_DUTY' && a.duties.includes(f.duty)));
           if (!a.duties.includes(f.duty) && !f._dataIssues.some((x) => x.code === 'UNCONFIGURED_DUTY')) f._dataIssues.push({ code: 'UNCONFIGURED_DUTY', field: 'duty', value: f.duty });
         } else if (!f.aircraftId) f.aircraftId = ids.get(f.type) || null;
@@ -1223,7 +1262,7 @@ async function importJson(file) {
     const quarantine = Array.isArray(data.quarantine) ? data.quarantine : [];
     if (aircraft && L.validateAircraft(aircraft)) throw new Error(L.validateAircraft(aircraft));
     if (data.flights.length !== flights.length) toast(`ข้ามรายการที่ข้อมูลไม่ครบ ${data.flights.length - flights.length} รายการ`, 5000);
-    if (!confirm(`กู้คืน ${flights.length} เที่ยวบิน${opening ? ' และยอดยกมา' : ''}${aircraft ? ' และรายการแบบอากาศยาน (แทนที่รายการปัจจุบัน)' : ''}${quarantine.length ? ` และข้อมูลที่กักกันไว้ ${quarantine.length} รายการ` : ''}?\nข้อมูล Legacy Duty และค่าชั่วโมงที่ผิดความละเอียดจะถูกเก็บไว้พร้อมสถานะตรวจสอบ`)) return;
+    if (!confirm(`กู้คืน ${flights.length} เที่ยวบิน${opening ? ' และยอดยกมา' : ''}${aircraft ? ' และรายการแบบอากาศยาน (แทนที่รายการปัจจุบัน)' : ''}${quarantine.length ? ` และข้อมูลที่กักกันไว้ ${quarantine.length} รายการ` : ''}?\nการกู้คืนเป็นแบบ merge: id ที่ซ้ำจะถูกแทนที่ด้วยข้อมูลในไฟล์ รายการอื่นในแอปยังอยู่\nข้อมูล Legacy Duty และค่าชั่วโมงที่ผิดความละเอียดจะถูกเก็บไว้พร้อมสถานะตรวจสอบ`)) return;
     if (aircraft) { L.setAircraft(aircraft); await backend.saveConfig({ version: 2, v: 2, aircraft }); }
     await backend.saveMany(flights);
     if (quarantine.length) await backend.saveQuarantine(quarantine);
@@ -1318,7 +1357,8 @@ async function main() {
   $('#btn-login').addEventListener('click', () => backend.signIn());
   $('#btn-logout').addEventListener('click', () => backend.signOut());
   $('#btn-opening').addEventListener('click', openOpeningDialog);
-  $('#dlg-opening').addEventListener('close', () => { if ($('#dlg-opening').returnValue === 'save') saveOpeningFromDialog(); });
+  // ตรวจยอดก่อนปิด dialog — ถ้าเจอค่าผิดความละเอียดให้ค้างหน้าต่างไว้ให้แก้
+  $('#btn-opening-save').addEventListener('click', () => { if (saveOpeningFromDialog()) $('#dlg-opening').close('save'); });
   $('#btn-export-xlsx').addEventListener('click', exportXlsx);
   $('#btn-download-template').addEventListener('click', downloadTemplate);
   $('#btn-export-json').addEventListener('click', exportJson);
