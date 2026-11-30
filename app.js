@@ -1050,7 +1050,7 @@ async function importXlsx(file) {
         if (rows[22]) {
           const o = L.parseOpening(rows[22], slotNames.some(Boolean) ? slotNames : L.AIRCRAFT);
           // เก็บต้นฉบับไว้ก่อน แล้วค่อย sanitize ด้วยรายการ aircraft ที่จะใช้จริง (อาจต่างจาก config ปัจจุบัน)
-          if (o && (o.hours > 0 || Object.keys(o.byType || {}).length || Object.keys(o.byTypeDuty || {}).length)) parsedOpening = o;
+          if (L.hasOpeningData(o)) parsedOpening = o;
         }
       }
       for (let i = 3; i < rows.length; i++) {
@@ -1083,6 +1083,7 @@ async function importXlsx(file) {
     if (parsedOpening) {
       Object.keys(parsedOpening.byType).forEach((k) => usedTypes.add(nameOfRef(k)));
       Object.keys(parsedOpening.byTypeDuty).forEach((k) => usedTypes.add(nameOfRef(k.slice(0, k.lastIndexOf('|')))));
+      Object.keys(parsedOpening.byAircraftCondition || {}).forEach((k) => usedTypes.add(nameOfRef(k)));
     }
     const unknown = [...usedTypes].filter((t) => !base.some((a) => a.name === t));
     if (unknown.length) {
@@ -1107,7 +1108,7 @@ async function importXlsx(file) {
     }
     if (parsedOpening) {
       const o = L.sanitizeOpening(parsedOpening, importConfig);
-      if (o && (o.hours > 0 || o._dataIssues?.length || Object.keys(o.byType || {}).length || Object.keys(o.byTypeDuty || {}).length)) opening = o;
+      if (L.hasOpeningData(o)) opening = o;
     }
 
     const fresh = L.filterNew(state.flights, incoming);
@@ -1117,13 +1118,17 @@ async function importXlsx(file) {
     if (invalidPrecision) lines.push(`⚠ พบชั่วโมงบินที่ไม่ใช่ขั้นละ 0.1 จำนวน ${invalidPrecision} รายการ — เก็บค่าต้นฉบับไว้ แต่ไม่นำไปรวมยอดจนกว่าจะแก้ไข`);
     if (opening?._dataIssues?.length) lines.push(`⚠ ยอดยกมามีค่าที่ต้องตรวจสอบ ${opening._dataIssues.length} รายการ — เก็บรายละเอียดไว้ใน Data Quality`);
     if (legacyDuties) lines.push(`⚠ พบ Legacy/Unconfigured Duty ${legacyDuties} รายการ — เก็บค่าเดิมไว้และแสดงใน Data Quality`);
-    if (opening) lines.push(`ยอดยกมาในไฟล์: ${L.fmt(opening.hours)} ชม.`);
+    if (opening) {
+      lines.push(`ยอดยกมาในไฟล์: ${L.fmt(opening.hours)} ชม.`);
+      const condLine = L.CONDS.filter((c) => L.num(opening[c.key]) > 0).map((c) => `${c.label} ${L.fmt(opening[c.key])}`).join(' · ');
+      if (condLine) lines.push(`สภาพการบินยกมา: ${condLine}`);
+    }
     if (!fresh.length && !opening) { toast('ไม่มีข้อมูลใหม่ให้นำเข้า'); return; }
     if (!confirm(`${lines.join('\n')}\n\nนำเข้าเลยไหม?`)) return;
 
     if (newList) backend.saveConfig({ version: 2, v: 2, aircraft: L.normalizeAircraft(newList) });
     if (fresh.length) backend.saveMany(fresh);
-    if (opening && (opening.hours > 0 || opening._dataIssues?.length || Object.keys(opening.byType || {}).length || Object.keys(opening.byTypeDuty || {}).length) && (!state.opening?.hours || confirm(`มียอดยกมาอยู่แล้ว (${L.fmt(state.opening.hours)} ชม.)\nแทนที่ด้วยยอดจากไฟล์ (${L.fmt(opening.hours)} ชม.) ไหม?`))) {
+    if (L.hasOpeningData(opening) && (!state.opening?.hours || confirm(`มียอดยกมาอยู่แล้ว (${L.fmt(state.opening.hours)} ชม.)\nแทนที่ด้วยยอดจากไฟล์ (${L.fmt(opening.hours)} ชม.) ไหม?`))) {
       backend.saveOpening(opening);
     }
     toast(`นำเข้า ${fresh.length} เที่ยวบินแล้ว`);

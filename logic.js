@@ -562,6 +562,9 @@ export function sanitizeOpening(o, aircraftList = null) {
     const sum = Object.values(t.byAircraftCondition).reduce((s, m) => addHours(s, num(m?.[c.key])), 0);
     if (sum <= 0) continue;
     const scalar = num(t[c.key]);
+    // แม่แบบ Excel มี 8 slot → ยอดรวมอาจมากกว่าผลรวม slot ที่อ่านได้ (แบบที่ 9+) ให้คงยอดรวมไว้
+    // กรณียอดรวมน้อยกว่านี่คือความขัดแย้งจริง
+    if (scalar > sum + 1e-8) continue;
     if (scalar > 0 && Math.abs(scalar - sum) > 1e-8 && !invalid.some((x) => x.code === 'OPENING_CONFLICT' && x.field === `byAircraftCondition.${c.key}`)) {
       invalid.push({ code: 'OPENING_CONFLICT', field: `byAircraftCondition.${c.key}`, value: scalar, canonical: sum });
     }
@@ -611,6 +614,14 @@ export function sanitizeOpening(o, aircraftList = null) {
   return t;
 }
 export const resolveOpening = (opening, aircraftList = null) => sanitizeOpening(opening, aircraftList);
+
+// ใช้ตัดสินใจว่ามีข้อมูลยอดยกมาอยู่จริงไหม (รวมกรณีมีแต่สภาพการบินแยกตามแบบ)
+export function hasOpeningData(o) {
+  if (!o || typeof o !== 'object') return false;
+  if (num(o.hours) > 0 || (Array.isArray(o._dataIssues) && o._dataIssues.length)) return true;
+  if (Object.keys(o.byType || {}).length || Object.keys(o.byTypeDuty || {}).length || Object.keys(o.byAircraftCondition || {}).length) return true;
+  return CONDS.some((c) => num(o[c.key]) > 0);
+}
 
 // ---------- Migration v1 -> v2 (pure) ----------
 export function prepareMigrationV2({ aircraft = DEFAULT_AIRCRAFT, flights = [], opening = null } = {}) {

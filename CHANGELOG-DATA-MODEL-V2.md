@@ -1,6 +1,6 @@
 # Pilot Logbook B1 — Data Model v2 Development Build
 
-สถานะ: Development build ที่ผ่านการทดสอบ **37/37** และส่งออก Excel ได้แล้ว ยังไม่ประกาศเป็น Production แบบสมบูรณ์ — ยังรองาน P2-1 (คุมสิทธิ์ Firestore) และการทดสอบ end-to-end บน Firebase project จริง
+สถานะ: Development build ที่ผ่านการทดสอบ **41/41** และส่งออก Excel ได้แล้ว ยังไม่ประกาศเป็น Production แบบสมบูรณ์ — ยังรองาน P2-1 (คุมสิทธิ์ Firestore) และการทดสอบ end-to-end บน Firebase project จริง
 
 ## สรุปแพตช์ล่าสุด
 
@@ -12,7 +12,8 @@
 - **ตาราง Excel:** เปลี่ยนสีพื้นหลังแถว 11 ของ `Summary` ให้ตรงกับแถว 13 ครบ `B:Q` โดยยังคงสูตรเดิม
 - **เชื่อมโยง Summary:** rebuild คอลัมน์ I:M (X-Country/Night Un-aided/NVG/IFR/IMC) ให้ตรง slot เดียวกับ duty/engine — แม่แบบเดิมจัดลำดับแถว 5–12 เป็น `5,6,4,3,2,0,1,7` จึงเคยทำให้ condition ไปตกคนละแบบ; Q ต่อแถวถูกเขียนใหม่เป็น `SUM(C:H)` สำหรับเครื่องจริง และ `H{r}` (SP) สำหรับ SIM; แถบ “สัดส่วนตามแบบอากาศยาน” ในแอปใช้ยอดจริงของแถวนั้นเหมือนตาราง/Excel
 - **ยอดยกมาสภาพการบินแยกตามแบบ:** เพิ่ม `byAircraftCondition` ใน Data Model v2; หน้าต่างแก้ยอดยกมามีตาราง XC/Night/NVG/IFR/IMC ต่อแบบอากาศยาน ยอดรวมคำนวณอัตโนมัติ; `openingValues()` เขียนลง `S1!BQ/BY/CG/CO/CW + slot` ทำให้ Excel `Summary` เหมือนกันทั้งแถวรวมและแถวต่อเครื่อง; นำเข้า Excel อ่านกลับจากช่องเดียวกัน; ความขัดกันกับยอดรวมเดิมขึ้น `OPENING_CONFLICT`
-- **แพ็กเกจ:** rezip `template.xlsx` ให้ใช้ entry path แบบ `/` (`xl/workbook.xml`) เพื่อให้ JSZip/open export ไม่ขึ้น `Not found`; `sw.js` บั้มป์เป็น `pilot-logbook-v13-opening-conditions`
+- **ตรวจสอบนำเข้า Excel:** ตรวจเส้นทาง S1–S50 → `rowToFlight()` (T:X) → `parseOpening()` → `sanitizeOpening()`; เพิ่ม `hasOpeningData()` เพื่อไม่ให้ไฟล์ที่มีแต่สภาพการบิน (ไม่มีชั่วโมงรวม/หน้าที่) ถูกข้าม; นับ aircraftId จาก `byAircraftCondition` ด้วยตอนตรวจแบบที่ยังไม่มีในรายการ; ยอดรวมที่มากกว่าผลรวม 8 slot ถูกสันนิษฐานว่าเป็นแบบที่ 9+ จึงคงไว้ไม่ตัดทิ้ง
+- **แพ็กเกจ:** rezip `template.xlsx` ให้ใช้ entry path แบบ `/` (`xl/workbook.xml`) เพื่อให้ JSZip/open export ไม่ขึ้น `Not found`; `sw.js` บั้มป์เป็น `pilot-logbook-v14-import-audit`
 
 ## สิ่งที่เปลี่ยนแปลงตั้งแต่ Data Model v2
 
@@ -45,6 +46,6 @@
 
 ## ประวัติการพัฒนา (ย่อ)
 
-- Data Model v2 เบื้องต้น: 14/14 → 19/19 → 33/33 → **37/37** ตามลำดับแพตช์
+- Data Model v2 เบื้องต้น: 14/14 → 19/19 → 33/33 → 37/37 → **41/41** ตามลำดับแพตช์
 - Dynamic Aircraft Summary เดิม aggregate ด้วยชื่อ/จำกัด 8 ช่อง → ปัจจุบันใช้ ID, hidden `DE:DF:DG` และรองรับ Aircraft/Duty เกินแม่แบบเดิม
 - Excel Summary เดิมให้ SIM เข้า C:H ทุก Duty → ปัจจุบันแยก Duty, หักแถว SIM ออกจากยอดรวม และให้ `Q20` เป็นชั่วโมงบินจริงตามโมเดล `SP`

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { addTotals, DEFAULT_AIRCRAFT, parseOpening, sanitizeOpening, setAircraft } from '../logic.js';
+import { addTotals, DEFAULT_AIRCRAFT, hasOpeningData, parseOpening, sanitizeOpening, setAircraft } from '../logic.js';
 import { openingValues } from '../xlsxfill.js';
 
 const config = [
@@ -20,9 +20,14 @@ test('ยอดยกมา: สภาพการบินแยกตามแ
     assert.equal(o.nvg, 0.3);
     assert.equal(o.imc, 0.1);
 
-    const conflict = sanitizeOpening({ hours: 1, xc: 9, byAircraftCondition: { aw: { xc: 0.4 } } }, config);
+    const conflict = sanitizeOpening({ hours: 1, xc: 0.1, byAircraftCondition: { aw: { xc: 0.4 }, sim: { xc: 0.2 } } }, config);
     assert.ok(conflict._dataIssues.some((x) => x.code === 'OPENING_CONFLICT' && x.field === 'byAircraftCondition.xc'));
-    assert.equal(conflict.xc, 0.4); // แหล่งความจริงคือแยกตามแบบ
+    assert.equal(conflict.xc, 0.6); // แหล่งความจริงคือแยกตามแบบ
+
+    // ยอดรวมมากกว่าผลรวม 8 slot → สันนิษฐานว่ามีแบบที่ 9+ ในแอป ให้คงยอดรวมไว้
+    const beyondEight = sanitizeOpening({ hours: 1, xc: 1.0, byAircraftCondition: { aw: { xc: 0.4 } } }, config);
+    assert.ok(!beyondEight._dataIssues?.some((x) => x.code === 'OPENING_CONFLICT' && x.field === 'byAircraftCondition.xc'));
+    assert.equal(beyondEight.xc, 1.0);
   } finally {
     setAircraft(DEFAULT_AIRCRAFT);
   }
@@ -71,4 +76,16 @@ test('addTotals รวม byAircraftCondition จากยอดยกมาแ�
   const t = addTotals(a, b);
   assert.equal(t.byAircraftCondition.aw.xc, 0.5);
   assert.equal(t.xc, 0.5);
+});
+
+test('hasOpeningData ตรวจพบยอดยกมาที่มีแต่สภาพการบิน (ไม่ต้องมี hours/duty)', () => {
+  setAircraft(config);
+  try {
+    const onlyConditions = sanitizeOpening({ byAircraftCondition: { aw: { nvg: 0.3 } } }, config);
+    assert.equal(hasOpeningData(onlyConditions), true);
+    assert.equal(hasOpeningData({ hours: 0, byAircraftCondition: {} }), false);
+    assert.equal(hasOpeningData({ hours: 2 }), true);
+  } finally {
+    setAircraft(DEFAULT_AIRCRAFT);
+  }
 });
