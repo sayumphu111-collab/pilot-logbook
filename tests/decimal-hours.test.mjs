@@ -131,8 +131,8 @@ test('Excel Summary formulas are rebuilt from each Aircraft own configured Dutie
   for (let r = 5; r <= 12; r++) xml += `<row r="${r}">${cols.map((c) => `<c r="${c}${r}"></c>`).join('')}</row>`;
   const out = rebuildSummary(xml, [{ id: 'a1', name: 'CUSTOM1', kind: 'multi', duties: ['CP/PI', 'PC'] }]);
   assert.match(out, /<c r="B5"[^>]*t="inlineStr"[^>]*>[\s\S]*CUSTOM1/);
-  assert.match(out, /<c r="D5"[^>]*><f>'S50'!Z24<\/f><\/c>/);
-  assert.match(out, /<c r="E5"[^>]*><f>'S50'!AH24<\/f><\/c>/);
+  assert.match(out, /<c r="D5"[^>]*><f>'S200'!Z24<\/f><\/c>/);
+  assert.match(out, /<c r="E5"[^>]*><f>'S200'!AH24<\/f><\/c>/);
   assert.match(out, /<c r="F5"[^>]*\/>/);
 });
 

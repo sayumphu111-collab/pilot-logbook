@@ -26,9 +26,9 @@ test('12 Aircraft and 900 flight records migrate without precision loss or recor
   assert.ok(preview.dataQuality.legacyDutyFlights > 0);
 });
 
-import { addHiddenExportColumns, buildDynamicAircraftSummary, buildDynamicDataQuality, pageValues } from '../xlsxfill.js';
+import { MAX_PAGES, addHiddenExportColumns, buildDynamicAircraftSummary, buildDynamicDataQuality, pageValues } from '../xlsxfill.js';
 
-test('Dynamic Excel summary includes all Aircraft/Duties beyond eight slots and references S1-S50', () => {
+test('Dynamic Excel summary includes all Aircraft/Duties beyond eight slots and references S1-S200', () => {
   const aircraft = Array.from({ length: 12 }, (_, i) => ({
     id: `ac-${i + 1}`, name: `TYPE-${i + 1}`, kind: i === 11 ? 'sim' : 'multi',
     duties: i === 11 ? ['SIM-DUTY', 'SOLO'] : ['CP/PI', 'PC'],
@@ -39,7 +39,9 @@ test('Dynamic Excel summary includes all Aircraft/Duties beyond eight slots and 
   assert.match(xml, /LEGACY-ROLE/);
   assert.match(xml, /<c r="D\d+"><v>2\.3<\/v><\/c>/);
   assert.match(xml, /SUMIFS\('S1'!\$I\$4:\$I\$21,'S1'!\$DE\$4:\$DE\$21,\$G\d+,'S1'!\$H\$4:\$H\$21,\$C\d+,'S1'!\$DF\$4:\$DF\$21,1\)/);
-  assert.match(xml, /SUMIFS\('S50'!/);
+  assert.equal(MAX_PAGES, 200);
+  assert.match(xml, /SUMIFS\('S200'!/);
+  assert.match(xml, /SUMIFS\('S199'!/);
   assert.match(xml, /Aircraft ID/);
   assert.match(xml, /Aircraft Type List/);
 });

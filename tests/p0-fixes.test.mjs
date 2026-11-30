@@ -48,6 +48,7 @@ test('P0-4: legacy Summary maps SIM/SINGLE/MULTI to N/O/P and remaps conditions 
   for (let r = 5; r <= 7; r++) {
     xml += `<row r="${r}">${cols.map((c) => `<c r="${c}${r}"><v>0</v></c>`).join('')}</row>`;
   }
+  xml += `<row r="20">${'IJKLM'.split('').map((c) => `<c r="${c}20"><v>0</v></c>`).join('')}</row>`;
   const out = rebuildSummary(xml, [
     { id: 's1', name: 'AS550', kind: 'single', duties: ['CP/PI'] },
     { id: 'm1', name: 'AW139', kind: 'multi', duties: ['CP/PI', 'PC'] },
@@ -58,23 +59,29 @@ test('P0-4: legacy Summary maps SIM/SINGLE/MULTI to N/O/P and remaps conditions 
     return m ? m[0] : '';
   };
 
-  assert.match(cell('D5'), /'S50'!Z24/);
+  assert.match(cell('D5'), /'S200'!Z24/);
   assert.match(cell('O5'), /SUM\(C5:H5\)/);       // SINGLE → O
   assert.equal(cell('N5'), '<c r="N5"/>');        // SIM คอลัมน์ต้องว่างในแถว single
   assert.match(cell('P6'), /SUM\(C6:H6\)/);       // MULTI → P
   assert.equal(cell('O6'), '<c r="O6"/>');
-  assert.match(cell('N7'), /'S50'!S24/);          // SIM → N ตามแม่แบบ (ยังนับทุก duty)
+  assert.match(cell('N7'), /'S200'!S24/);          // SIM → N ตามแม่แบบ (ยังนับทุก duty)
   // SIM แสดงทุกหน้าที่แยกต่างหากในแถวของตัวเอง (ไม่ปนกับชั่วโมงเครื่องจริง)
-  assert.match(cell('D7'), /'S50'!AB24/); // CP/PI (Z+2)
-  assert.match(cell('G7'), /'S50'!AZ24/); // IP (AX+2)
-  assert.match(cell('H7'), /'S50'!BH24/); // SP (BF+2)
+  assert.match(cell('D7'), /'S200'!AB24/); // CP/PI (Z+2)
+  assert.match(cell('G7'), /'S200'!AZ24/); // IP (AX+2)
+  assert.match(cell('H7'), /'S200'!BH24/); // SP (BF+2)
   assert.equal(cell('C7'), '<c r="C7"/>'); // SOLO ไม่มีช่องใน slot 2
   // I:M = NVG/Un-Aided/X-Country/IFR/IMC ต้อง rebuild ตาม slot เดียวกับ duty
   // (slot 0 → CG/BY/BQ/CO/CW, slot 2 → CI/CA/BS/CQ/CY)
-  assert.match(cell('I5'), /'S50'!CG24/);
-  assert.match(cell('J5'), /'S50'!BY24/);
-  assert.match(cell('I7'), /'S50'!CI24/);
-  assert.match(cell('M7'), /'S50'!CY24/);
+  assert.match(cell('I5'), /'S200'!CG24/);
+  assert.match(cell('J5'), /'S200'!BY24/);
+  assert.match(cell('I7'), /'S200'!CI24/);
+  assert.match(cell('M7'), /'S200'!CY24/);
+  // แถว 20 (ยอดรวม) ต้องอ้าง T:X ของหน้าสุดท้าย ไม่ใช่ slot BQ:DD
+  assert.match(cell('I20'), /'S200'!V24/);
+  assert.match(cell('J20'), /'S200'!U24/);
+  assert.match(cell('K20'), /'S200'!T24/);
+  assert.match(cell('L20'), /'S200'!W24/);
+  assert.match(cell('M20'), /'S200'!X24/);
   // Q ต่อแถว: เครื่องจริง = ผลรวม duty, SIM = เฉพาะ SP
   assert.match(cell('Q5'), /SUM\(C5:H5\)/);
   assert.match(cell('Q7'), /<f>H7<\/f>/);
@@ -91,15 +98,15 @@ test('P1-SIM: SIM แสดงทุกหน้าที่แยกต่า�
   ]);
   const cell = (ref) => new RegExp(`<c r="${ref}"(?:\\s[^>]*)?(?:/>|>([\\s\\S]*?)</c>)`).exec(out)?.[0] || '';
   // SIM อยู่ช่องที่ 3 (index 2) → SP อยู่ BF+2 = BH, CP/PI อยู่ Z+2 = AB, IP อยู่ AX+2 = AZ
-  assert.match(cell('H7'), /'S50'!BH24/);
-  assert.match(cell('D7'), /'S50'!AB24/);
-  assert.match(cell('G7'), /'S50'!AZ24/);
-  assert.match(cell('N7'), /'S50'!S24/);
+  assert.match(cell('H7'), /'S200'!BH24/);
+  assert.match(cell('D7'), /'S200'!AB24/);
+  assert.match(cell('G7'), /'S200'!AZ24/);
+  assert.match(cell('N7'), /'S200'!S24/);
   // condition (NVG/Un-Aided/X-Country/IFR/IMC) ต้องอยู่ slot เดียวกับ duty (slot 2)
   // ไม่ใช่ตามลำดับแถวเดิมของแม่แบบ
-  assert.match(cell('I7'), /'S50'!CI24/);
-  assert.match(cell('K7'), /'S50'!BS24/);
-  assert.match(cell('M7'), /'S50'!CY24/);
+  assert.match(cell('I7'), /'S200'!CI24/);
+  assert.match(cell('K7'), /'S200'!BS24/);
+  assert.match(cell('M7'), /'S200'!CY24/);
   // Q ของแถว SIM = SP เท่านั้น ไม่ใช่ SUM(C:H)
   assert.match(cell('Q7'), /<f>H7<\/f>/);
 });

@@ -5,7 +5,9 @@ import {
   isRealFlight, isValidHourIncrement, num, resolveAircraft,
 } from './logic.js';
 
-export const MAX_PAGES = 50;
+export const MAX_PAGES = 200;
+// สูตรยอดสะสมใน Summary ต้องอ้างชีตหน้าสุดท้ายของแม่แบบ (เดิม S50 → ตอนนี้ S200)
+const LAST_SHEET = `S${MAX_PAGES}`;
 const FIRST_ROW = 4;
 
 // ---------- ตัวช่วยคอลัมน์ ----------
@@ -76,7 +78,7 @@ export function fillSheetXml(xml, values) {
 // T=X-Country U=Night Un-aided V=NVG W=IFR Training X=IMC
 // BN–BO=SOLO (สูตรคำนวณเอง) BP=หมายเหตุ
 const COND_COL = { xc: 'T', nightUn: 'U', nvg: 'V', ifr: 'W', imc: 'X' };
-// ฐานคอลัมน์สภาพการบินต่อ 1 slot ใน S1/S50 (ใช้ทั้งยอดยกมาและ Summary)
+// ฐานคอลัมน์สภาพการบินต่อ 1 slot ใน S1/หน้าสุดท้าย (ใช้ทั้งยอดยกมาและ Summary)
 // Summary I:M = NVG / Night Un-aided / X-Country / IFR / IMC
 const CONDITION_SHEET_BASE = { nvg: 'CG', nightUn: 'BY', xc: 'BQ', ifr: 'CO', imc: 'CW' };
 const CONDITION_SUMMARY_COL = { nvg: 'I', nightUn: 'J', xc: 'K', ifr: 'L', imc: 'M' };
@@ -227,18 +229,18 @@ export function renameSharedStrings(sst, slotNames) {
 }
 
 // ชีต Summary: เขียนแถวแบบอากาศยาน (แถว 5–12) ใหม่ตามรายการของผู้ใช้
-// SOLO อยู่ในคอลัมน์ C ของ Summary และอ้าง BC/BD ของ S50 เท่านั้น (ช่อง 5 และ 6)
+// SOLO อยู่ในคอลัมน์ C ของ Summary และอ้าง BC/BD ของหน้าสุดท้ายเท่านั้น (ช่อง 5 และ 6)
 const DUTY_FIRST_COL = { 'CP/PI': 'Z', PC: 'AH', MP: 'AP', IP: 'AX', SP: 'BF' };
 const DUTY_SUMMARY_COL = { SOLO: 'C', 'CP/PI': 'D', PC: 'E', MP: 'F', IP: 'G', SP: 'H' };
 const SOLO_SHEET_COL = { 5: 'BN', 6: 'BO' };
 function dutySheetRef(duty, slotIndex) {
   if (duty === 'SOLO') {
     const col = SOLO_SHEET_COL[slotIndex];
-    return col ? `'S50'!${col}24` : null;
+    return col ? `'${LAST_SHEET}'!${col}24` : null;
   }
   const base = DUTY_FIRST_COL[duty];
   if (!base) return null;
-  return `'S50'!${colLetters(colNum(base) + slotIndex)}24`;
+  return `'${LAST_SHEET}'!${colLetters(colNum(base) + slotIndex)}24`;
 }
 
 function setSummaryCell(xml, ref, spec) {
@@ -255,7 +257,7 @@ function setSummaryCell(xml, ref, spec) {
 }
 
 // P0-4: คอลัมน์ engine ของแม่แบบ = N:SIM, O:SINGLE, P:MULTI (ไม่ใช่ M/N/O)
-const SIM_TOTAL_REF = "'S50'!S24";
+const SIM_TOTAL_REF = `'${LAST_SHEET}'!S24`;
 
 export function rebuildSummary(xml, aircraft) {
   const simRows = [];
@@ -290,9 +292,15 @@ export function rebuildSummary(xml, aircraft) {
     // → ต้องเขียน I:M ใหม่ให้ตรง slot เดียวกับ duty/engine ไม่งั้น condition จะไปตกเครื่องอื่น
     for (const { key } of CONDS) {
       const col = CONDITION_SUMMARY_COL[key];
-      if (col) cells[col] = { f: `'S50'!${colLetters(colNum(CONDITION_SHEET_BASE[key]) + k)}24` };
+      if (col) cells[col] = { f: `'${LAST_SHEET}'!${colLetters(colNum(CONDITION_SHEET_BASE[key]) + k)}24` };
     }
     for (const col of 'BCDEFGHIJKLMNOP') xml = setSummaryCell(xml, `${col}${r}`, cells[col] || null);
+  }
+  // แถว 20 (ยอดรวมสภาพการบิน) ในแม่แบบอ้าง T:X ของ S50 → ต้องขยับมาที่หน้าสุดท้าย (S200)
+  // COND_COL T:X เป็นยอดรวมทั้งหมด ต่างจาก BQ:DD ที่เป็นยอดแยกตามแบบในแถว 5–12
+  for (const { key } of CONDS) {
+    const col = CONDITION_SUMMARY_COL[key];
+    if (col) xml = setSummaryCell(xml, `${col}20`, { f: `'${LAST_SHEET}'!${COND_COL[key]}24` });
   }
   // Q ของแต่ละแถวต้องเป็นยอด "จริง" ของแถวนั้น:
   // เครื่องจริง = ผลรวมหน้าที่, SIM = เฉพาะ SP (แม่แบบใช้ SUM(C:H) → โชว์ยอดจำลองเต็ม)
@@ -383,7 +391,7 @@ export async function customizeTemplate({ getText, setText }, aircraft) {
   } catch (e) {
     if (!/not found|ENOENT|missing|undefined/i.test(String(e?.message || e))) throw e;
   }
-  // Rebuild Summary from each Aircraft's own Duty configuration; formulas still use cumulative S50 cells.
+  // Rebuild Summary from each Aircraft's own Duty configuration; formulas still use cumulative last-sheet cells.
   if (paths.Summary) setText(paths.Summary, rebuildSummary(await getText(paths.Summary), aircraft));
 }
 

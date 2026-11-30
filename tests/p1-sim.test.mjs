@@ -109,9 +109,9 @@ test('Summary: ชั่วโมงบินรวม (Q20) ไม่รวม 
   const out = rebuildSummary(summaryXml(), DEFAULT_AIRCRAFT); // SIM อยู่แถว 12 (index 7)
   assert.match(summaryCell(out, 'Q20'), /SUM\(O20:P20,H12\)/);
   assert.doesNotMatch(summaryCell(out, 'Q20'), /N12|N20/);
-  assert.match(summaryCell(out, 'N12'), /'S50'!S24/); // ยอด SIM เต็มยังอยู่ใน N ตามเงื่อนไขเดิม
-  assert.match(summaryCell(out, 'H12'), /'S50'!BM24/); // SP ของ SIM (BF+7)
-  assert.match(summaryCell(out, 'D12'), /'S50'!AG24/); // CP/PI ของ SIM แสดงแยก (Z+7)
+  assert.match(summaryCell(out, 'N12'), /'S200'!S24/); // ยอด SIM เต็มยังอยู่ใน N ตามเงื่อนไขเดิม
+  assert.match(summaryCell(out, 'H12'), /'S200'!BM24/); // SP ของ SIM (BF+7)
+  assert.match(summaryCell(out, 'D12'), /'S200'!AG24/); // CP/PI ของ SIM แสดงแยก (Z+7)
   assert.match(summaryCell(out, 'P5'), /SUM\(C5:H5\)/); // AW139 = multi → P
   assert.match(summaryCell(out, 'P6'), /SUM\(C6:H6\)/); // AW149 = multi → P
 });
@@ -124,9 +124,9 @@ test('Summary: SIM ไม่ได้อยู่แถว 12 ก็ยังต
   const out = rebuildSummary(summaryXml(), cfg); // SIM อยู่แถว 6 (index 1)
   assert.match(summaryCell(out, 'Q20'), /SUM\(O20:P20,H6\)/);
   assert.doesNotMatch(summaryCell(out, 'Q20'), /N6|N20/);
-  assert.match(summaryCell(out, 'N6'), /'S50'!S24/);
-  assert.match(summaryCell(out, 'H6'), /'S50'!BG24/); // SP ของ SIM (BF+1)
-  assert.match(summaryCell(out, 'D6'), /'S50'!AA24/); // CP/PI ของ SIM แสดงแยก (Z+1)
+  assert.match(summaryCell(out, 'N6'), /'S200'!S24/);
+  assert.match(summaryCell(out, 'H6'), /'S200'!BG24/); // SP ของ SIM (BF+1)
+  assert.match(summaryCell(out, 'D6'), /'S200'!AA24/); // CP/PI ของ SIM แสดงแยก (Z+1)
 });
 
 test('สรุป SIM แยกตามหน้าที่: แสดงทุก duty แต่ไม่ปนกับชั่วโมงเครื่องจริง', () => {
