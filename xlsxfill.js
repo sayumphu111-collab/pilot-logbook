@@ -209,6 +209,11 @@ export function renameSharedStrings(sst, slotNames) {
 const DUTY_FIRST_COL = { 'CP/PI': 'Z', PC: 'AH', MP: 'AP', IP: 'AX', SP: 'BF' };
 const DUTY_SUMMARY_COL = { SOLO: 'C', 'CP/PI': 'D', PC: 'E', MP: 'F', IP: 'G', SP: 'H' };
 const SOLO_SHEET_COL = { 5: 'BN', 6: 'BO' };
+// Summary I:M = NVG / Night Un-aided / X-Country / IFR / IMC
+// ฐานคอลัมน์ใน S50 ต่อ 1 slot (CG=NVG, BY=Un-Aided, BQ=X-Country, CO=IFR, CW=IMC)
+// ต้อง rebuild ตาม slot เดียวกับ duty/engine ไม่งั้น condition จะไปตกเครื่องอื่น
+const CONDITION_SUMMARY_COL = { nvg: 'I', nightUn: 'J', xc: 'K', ifr: 'L', imc: 'M' };
+const CONDITION_SHEET_BASE = { nvg: 'CG', nightUn: 'BY', xc: 'BQ', ifr: 'CO', imc: 'CW' };
 
 function dutySheetRef(duty, slotIndex) {
   if (duty === 'SOLO') {
@@ -265,8 +270,19 @@ export function rebuildSummary(xml, aircraft) {
         if (cells[DUTY_SUMMARY_COL.SP]) simSpRefs.push(`${DUTY_SUMMARY_COL.SP}${r}`);
       }
     }
-    // เฉพาะคอลัมน์ที่ rebuilding เท่านั้น — I:M (สภาพการบิน) คงค่าจากแม่แบบไว้
-    for (const col of 'BCDEFGHNOP') xml = setSummaryCell(xml, `${col}${r}`, cells[col] || null);
+    // แม่แบบจัดลำดับแถว 5–12 ไม่ตรงกับ slot (5,6,4,3,2,0,1,7)
+    // → ต้องเขียน I:M ใหม่ให้ตรง slot เดียวกับ duty/engine ไม่งั้น condition จะไปตกเครื่องอื่น
+    for (const { key } of CONDS) {
+      const col = CONDITION_SUMMARY_COL[key];
+      if (col) cells[col] = { f: `'S50'!${colLetters(colNum(CONDITION_SHEET_BASE[key]) + k)}24` };
+    }
+    for (const col of 'BCDEFGHIJKLMNOP') xml = setSummaryCell(xml, `${col}${r}`, cells[col] || null);
+  }
+  // Q ของแต่ละแถวต้องเป็นยอด "จริง" ของแถวนั้น:
+  // เครื่องจริง = ผลรวมหน้าที่, SIM = เฉพาะ SP (แม่แบบใช้ SUM(C:H) → โชว์ยอดจำลองเต็ม)
+  for (let k = 0; k < 8; k++) {
+    const r = 5 + k;
+    xml = setSummaryCell(xml, `Q${r}`, { f: aircraft[k]?.kind === 'sim' ? `H${r}` : `SUM(C${r}:H${r})` });
   }
   // ยอดรวมตามหน้าที่ (แถว 20) ต้องหักแถว SIM ออก — ไม่นำ SIM ไปบวกกับชั่วโมงบินเครื่องจริง
   for (const col of 'CDEFGH') {

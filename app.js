@@ -534,6 +534,9 @@ function renderSummary() {
   // ตารางหลัก: SIM เข้าหน้าที่เฉพาะ SP (เป็นชั่วโมงบินจริง) — duty อื่นแยกแสดงในหมายเหตุใต้ตาราง
   const dutyVal = (k, d) => kindOfKey(k) === 'sim' ? (d === 'SP' ? L.num(t.byTypeDuty[`${k}|SP`]) : 0) : L.num(t.byTypeDuty[`${k}|${d}`]);
   const dutyKeys = keys.filter((k) => kindOfKey(k) !== 'sim' || dutyVal(k, 'SP') > 0);
+  // แถบสัดส่วนต้องใช้ยอด "จริง" ของแถวนั้น (SIM = SP เท่านั้น) ให้ตรงกับตาราง/Excel Q
+  const barVal = (k) => (kindOfKey(k) === 'sim' ? dutyVal(k, 'SP') : L.num(t.byType[k]));
+  const barKeys = keys.filter((k) => barVal(k) > 0);
   const duties = L.DUTIES.filter((d) => dutyKeys.some((k) => dutyVal(k, d) > 0));
   if (!duties.length) duties.push('CP/PI');
   const cell = (v) => (v ? L.fmt(v) : '–');
@@ -562,8 +565,8 @@ function renderSummary() {
   };
   const stat = (label, v) => `<div class="stat"><b>${L.fmt(v)}</b><span>${label}</span></div>`;
 
-  const maxH = Math.max(1, ...keys.map((k) => t.byType[k]));
-  const bars = keys.map((k) => `<div class="bar-row" data-type="${esc(nameOf(k))}" style="--t:${typeColor(nameOf(k))}"><span>${esc(nameOf(k))}</span><div class="bar"><i style="width:${((t.byType[k] / maxH) * 100).toFixed(1)}%"></i></div><b>${L.fmt(t.byType[k])}</b></div>`).join('');
+  const maxH = Math.max(1, ...barKeys.map((k) => barVal(k)));
+  const bars = barKeys.map((k) => `<div class="bar-row" data-type="${esc(nameOf(k))}" style="--t:${typeColor(nameOf(k))}"><span>${esc(nameOf(k))}</span><div class="bar"><i style="width:${((barVal(k) / maxH) * 100).toFixed(1)}%"></i></div><b>${L.fmt(barVal(k))}</b></div>`).join('');
 
   $('#summary').innerHTML = `
     <section class="card"><h2>สัดส่วนตามแบบอากาศยาน</h2>${bars || '<p class="muted">ยังไม่มีข้อมูล</p>'}</section>

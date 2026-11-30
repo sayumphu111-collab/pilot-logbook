@@ -42,7 +42,7 @@ test('P0-3: unreadable flights are surfaced, quarantined and never silently drop
   assert.equal(preview.requiresReview, true);
 });
 
-test('P0-4: legacy Summary maps SIM/SINGLE/MULTI to N/O/P and preserves I:M', () => {
+test('P0-4: legacy Summary maps SIM/SINGLE/MULTI to N/O/P and remaps conditions to the same aircraft slot', () => {
   const cols = 'BCDEFGHIJKLMNOPQ'.split('');
   let xml = '';
   for (let r = 5; r <= 7; r++) {
@@ -69,7 +69,15 @@ test('P0-4: legacy Summary maps SIM/SINGLE/MULTI to N/O/P and preserves I:M', ()
   assert.match(cell('G7'), /'S50'!AZ24/); // IP (AX+2)
   assert.match(cell('H7'), /'S50'!BH24/); // SP (BF+2)
   assert.equal(cell('C7'), '<c r="C7"/>'); // SOLO ไม่มีช่องใน slot 2
-  assert.equal(cell('M7'), '<c r="M7"><v>0</v></c>'); // I:M ไม่ถูกเคลียร์
+  // I:M = NVG/Un-Aided/X-Country/IFR/IMC ต้อง rebuild ตาม slot เดียวกับ duty
+  // (slot 0 → CG/BY/BQ/CO/CW, slot 2 → CI/CA/BS/CQ/CY)
+  assert.match(cell('I5'), /'S50'!CG24/);
+  assert.match(cell('J5'), /'S50'!BY24/);
+  assert.match(cell('I7'), /'S50'!CI24/);
+  assert.match(cell('M7'), /'S50'!CY24/);
+  // Q ต่อแถว: เครื่องจริง = ผลรวม duty, SIM = เฉพาะ SP
+  assert.match(cell('Q5'), /SUM\(C5:H5\)/);
+  assert.match(cell('Q7'), /<f>H7<\/f>/);
 });
 
 test('P1-SIM: SIM แสดงทุกหน้าที่แยกต่างหากใน Summary', () => {
@@ -87,4 +95,11 @@ test('P1-SIM: SIM แสดงทุกหน้าที่แยกต่า�
   assert.match(cell('D7'), /'S50'!AB24/);
   assert.match(cell('G7'), /'S50'!AZ24/);
   assert.match(cell('N7'), /'S50'!S24/);
+  // condition (NVG/Un-Aided/X-Country/IFR/IMC) ต้องอยู่ slot เดียวกับ duty (slot 2)
+  // ไม่ใช่ตามลำดับแถวเดิมของแม่แบบ
+  assert.match(cell('I7'), /'S50'!CI24/);
+  assert.match(cell('K7'), /'S50'!BS24/);
+  assert.match(cell('M7'), /'S50'!CY24/);
+  // Q ของแถว SIM = SP เท่านั้น ไม่ใช่ SUM(C:H)
+  assert.match(cell('Q7'), /<f>H7<\/f>/);
 });

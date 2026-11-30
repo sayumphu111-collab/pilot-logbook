@@ -10,7 +10,8 @@
 - **P0:** แก้เคสออฟไลน์แล้วบันทึกแล้วหายหลัง refresh (`list.map(L.sanitizeFlight)` ส่ง `index` เป็น aircraft list) และแยกสถานะ `error` ออกจาก `offline` ใน `backend.js` (ใช้ `onSnapshot()` แบบไม่ถอด)
 - **P1-1/2/3:** ใช้ `aircraftId` เป็น primary key; ยอดยกมาขัดกันขึ้น `OPENING_CONFLICT`; เติม `ord` ที่หายและให้ `sortFlights()` fallback `date → id`
 - **ตาราง Excel:** เปลี่ยนสีพื้นหลังแถว 11 ของ `Summary` ให้ตรงกับแถว 13 ครบ `B:Q` โดยยังคงสูตรเดิม
-- **แพ็กเกจ:** rezip `template.xlsx` ให้ใช้ entry path แบบ `/` (`xl/workbook.xml`) เพื่อให้ JSZip/open export ไม่ขึ้น `Not found`; `sw.js` บั้มป์เป็น `pilot-logbook-v9-slash-paths`
+- **เชื่อมโยง Summary:** rebuild คอลัมน์ I:M (X-Country/Night Un-aided/NVG/IFR/IMC) ให้ตรง slot เดียวกับ duty/engine — แม่แบบเดิมจัดลำดับแถว 5–12 เป็น `5,6,4,3,2,0,1,7` จึงเคยทำให้ condition ไปตกคนละแบบ; Q ต่อแถวถูกเขียนใหม่เป็น `SUM(C:H)` สำหรับเครื่องจริง และ `H{r}` (SP) สำหรับ SIM; แถบ “สัดส่วนตามแบบอากาศยาน” ในแอปใช้ยอดจริงของแถวนั้นเหมือนตาราง/Excel
+- **แพ็กเกจ:** rezip `template.xlsx` ให้ใช้ entry path แบบ `/` (`xl/workbook.xml`) เพื่อให้ JSZip/open export ไม่ขึ้น `Not found`; `sw.js` บั้มป์เป็น `pilot-logbook-v12-summary-links`
 
 ## สิ่งที่เปลี่ยนแปลงตั้งแต่ Data Model v2
 
