@@ -655,8 +655,10 @@ function openOpeningDialog() {
   const hiddenNote = hiddenKeys.size
     ? `<p class="muted small" style="margin:6px 0 0">แบบอากาศยานในยอดยกมาที่ไม่ตรงกับรายการปัจจุบัน: ${[...hiddenKeys].map(esc).join(', ')} — ยังคงยอดไว้ แต่แก้ในตารางนี้ไม่ได้</p>`
     : '';
-  const allocNote = (o._dataIssues || []).some((x) => x.code === 'OPENING_CONDITION_ALLOCATED')
-    ? `<p class="muted small" style="margin:6px 0 0">ไฟล์ Excel มีเฉพาะยอดรวมสภาพการบิน → แอปจัดสรรเข้าตารางตามสัดส่วนชั่วโมงแต่ละแบบแล้ว ตรวจ/ปรับได้เลย</p>`
+  const unmappedConds = L.CONDS.filter((c) => L.num(o[c.key]) > 0
+    && !Object.values(o.byAircraftCondition || {}).some((m) => L.num(m?.[c.key]) > 0));
+  const unmappedNote = unmappedConds.length
+    ? `<p class="muted small" style="margin:6px 0 0">ยอดรวม ${unmappedConds.map((c) => esc(c.label)).join(', ')} จาก Excel ยังไม่ได้แยกตามแบบ (ช่อง BQ:DD ว่าง) — แอปเก็บยอดรวมไว้ตรง “ยอดรวมอื่น ๆ” ด้านล่าง กรอกในตารางด้านบนเพื่อกระจายตามแบบ (ยอดรวมจะคำนวณใหม่) หรือเพิ่มช่อง BQ:DD ในไฟล์แล้วนำเข้าใหม่</p>`
     : '';
   $('#opening-fields').innerHTML = `
     <div class="sect">ชั่วโมงสะสมตามแบบ × หน้าที่</div>
@@ -664,7 +666,7 @@ function openOpeningDialog() {
     <tbody>${L.AIRCRAFT.map((ty) => { const a = L.aircraftByName(ty); return `<tr><td>${esc(ty)}</td>${L.DUTIES.map((d) => { const v = o.byTypeDuty?.[`${a?.id || ty}|${d}`] ?? o.byTypeDuty?.[`${ty}|${d}`] ?? o.byAircraftDuty?.[a?.id]?.[d]; return `<td><input type="number" step="0.1" min="0" inputmode="decimal" data-k="${esc(ty)}|${d}" value="${val(v)}" ${L.dutiesForAircraft(ty).includes(d) ? '' : 'disabled'}></td>`; }).join('')}</tr>`; }).join('')}</tbody></table></div>
     <div class="sect">สภาพการบินยกมาตามแบบอากาศยาน <span class="muted small">(กรอกตรงนี้ได้เลย ยอดรวมด้านล่างจะคำนวณให้)</span></div>
     <div class="scroll"><table><thead><tr><th>แบบ</th>${L.CONDS.map((c) => `<th>${SHORT[c.key] || c.label}</th>`).join('')}</tr></thead>
-    <tbody>${L.AIRCRAFT.map((ty) => { const a = L.aircraftByName(ty); const key = a?.id || ty; return `<tr><td>${esc(ty)}</td>${L.CONDS.map((c) => { const v = o.byAircraftCondition?.[key]?.[c.key] ?? o.byTypeCondition?.[`${key}|${c.key}`] ?? o.byTypeCondition?.[`${ty}|${c.key}`]; return `<td><input type="number" step="0.1" min="0" inputmode="decimal" data-c="${esc(ty)}|${c.key}" value="${val(v)}"></td>`; }).join('')}</tr>`; }).join('')}</tbody></table></div>${allocNote}${hiddenNote}
+    <tbody>${L.AIRCRAFT.map((ty) => { const a = L.aircraftByName(ty); const key = a?.id || ty; return `<tr><td>${esc(ty)}</td>${L.CONDS.map((c) => { const v = o.byAircraftCondition?.[key]?.[c.key] ?? o.byTypeCondition?.[`${key}|${c.key}`] ?? o.byTypeCondition?.[`${ty}|${c.key}`]; return `<td><input type="number" step="0.1" min="0" inputmode="decimal" data-c="${esc(ty)}|${c.key}" value="${val(v)}"></td>`; }).join('')}</tr>`; }).join('')}</tbody></table></div>${unmappedNote}${hiddenNote}
     <div class="sect">ยอดรวมอื่น ๆ <span class="muted small">(เว้นว่างให้คำนวณอัตโนมัติ: รวม/Single/Multi; สภาพการบินคำนวณจากตารางด้านบนถ้ากรอก)</span></div>
     <div class="grid2">${GENERAL.map(([k, label]) => `<label>${label}<input type="number" step="0.1" min="0" inputmode="decimal" data-g="${k}" value="${val(o[k])}"></label>`).join('')}</div>`;
   $('#dlg-opening').returnValue = '';
@@ -1129,17 +1131,18 @@ async function importXlsx(file) {
     const lines = [`พบ ${incoming.length} เที่ยวบินในไฟล์`, `จะเพิ่มใหม่ ${fresh.length} รายการ${skipped ? ` (ข้ามที่ซ้ำ ${skipped})` : ''}`];
     if (unreadable) lines.push(`⚠ ข้ามแถวที่อ่านไม่ได้ ${unreadable} แถว (วันที่ไม่ใช่รูปแบบวันที่ หรือไม่มีแบบอากาศยาน/ชั่วโมงบิน) ตรวจในไฟล์ก่อน`);
     if (invalidPrecision) lines.push(`⚠ พบชั่วโมงบินที่ไม่ใช่ขั้นละ 0.1 จำนวน ${invalidPrecision} รายการ — เก็บค่าต้นฉบับไว้ แต่ไม่นำไปรวมยอดจนกว่าจะแก้ไข`);
-    const openingIssues = (opening?._dataIssues || []).filter((x) => x.code !== 'OPENING_CONDITION_ALLOCATED');
-    if (openingIssues.length) lines.push(`⚠ ยอดยกมามีค่าที่ต้องตรวจสอบ ${openingIssues.length} รายการ — เก็บรายละเอียดไว้ใน Data Quality`);
+    if (opening?._dataIssues?.length) lines.push(`⚠ ยอดยกมามีค่าที่ต้องตรวจสอบ ${opening._dataIssues.length} รายการ — เก็บรายละเอียดไว้ใน Data Quality`);
     if (legacyDuties) lines.push(`⚠ พบ Legacy/Unconfigured Duty ${legacyDuties} รายการ — เก็บค่าเดิมไว้และแสดงใน Data Quality`);
     if (opening) {
       lines.push(`ยอดยกมาในไฟล์: ${L.fmt(opening.hours)} ชม.`);
-      const condLine = L.CONDS.filter((c) => L.num(opening[c.key]) > 0).map((c) => `${c.label} ${L.fmt(opening[c.key])}`).join(' · ');
-      if (condLine) lines.push(`สภาพการบินยกมา: ${condLine}`);
-      const allocated = (opening._dataIssues || []).filter((x) => x.code === 'OPENING_CONDITION_ALLOCATED');
-      if (allocated.length) {
-        const labels = allocated.map((x) => L.CONDS.find((c) => c.key === x.field)?.label || x.field).join(', ');
-        lines.push(`⚠ ไฟล์มีเฉพาะยอดรวมสภาพการบิน (${labels}) → จัดสรรเข้าตารางตามแบบตามสัดส่วนชั่วโมง ตรวจ/แก้ได้ที่ ตั้งค่า → แก้ไขยอดยกมา`);
+      const condWithTotal = L.CONDS.filter((c) => L.num(opening[c.key]) > 0);
+      const condLine = condWithTotal.map((c) => `${c.label} ${L.fmt(opening[c.key])}`).join(' · ');
+      if (condLine) lines.push(`สภาพการบินยกมา (ยอดรวมจาก T:X): ${condLine}`);
+      // T:X มียอดรวม แต่ BQ:DD ไม่มี → แอปไม่เดา แจ้งให้ผู้ใช้กรอก/แก้เอง
+      const unmapped = condWithTotal.filter((c) => !Object.values(opening.byAircraftCondition || {}).some((m) => L.num(m?.[c.key]) > 0));
+      if (unmapped.length) {
+        const labels = unmapped.map((c) => c.label).join(', ');
+        lines.push(`ℹ ไฟล์มียอดรวม ${labels} แต่ไม่ได้ระบุว่าเป็นแบบใด (ช่อง BQ:DD ว่าง) → เก็บยอดรวมไว้ (Summary ยังถูกต้อง) แต่ตารางแยกตามแบบจะว่างจนกว่าจะกรอกในไฟล์หรือในหน้าต่างแก้ยอดยกมา`);
       }
     }
     if (!fresh.length && !opening) { toast('ไม่มีข้อมูลใหม่ให้นำเข้า'); return; }
