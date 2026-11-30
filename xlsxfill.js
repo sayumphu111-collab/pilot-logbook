@@ -326,6 +326,9 @@ export function rebuildSummary(xml, aircraft) {
     const minus = simRows.length ? simRows.map((r) => `-${col}${r}`).join('') : '';
     xml = setSummaryCell(xml, `${col}20`, { f: `SUM(${col}5:${col}19)${minus}` });
   }
+  // N20/O20/P20 เป็นยอดรวมต่อ engine — แม่แบบฝัง <v>0</v> ไว้
+  // ถ้าไม่เขียนทับ โปรแกรมที่อ่าน cached value (ไม่ recalculation) จะเห็น O/P = 0 ทั้งที่สูตรถูกต้อง
+  for (const col of 'NOP') xml = setSummaryCell(xml, `${col}20`, { f: `SUM(${col}5:${col}19)` });
   // Q20 (คอลัมน์ TOTAL = "ชั่วโมงบินรวม") = ชั่วโมงบินจริงทั้งหมด
   // = single/multi (O20:P20) + เฉพาะ SP ของ SIM (นับเป็นชั่วโมงบินจริงตั้งแต่เป็นนักเรียน)
   // คอลัมน์ N ของแถว SIM อ้าง slot จริงของแบบ (ดู engineSlotRef) — ยอด SIM เต็ม/logged hours ยังอยู่
