@@ -81,6 +81,8 @@ const LS = {
 };
 
 const SHORT = { xc: 'XC', nightUn: 'Night', nvg: 'NVG', ifr: 'IFR', imc: 'IMC' };
+// เลขเวอร์ชันที่โชว์ในหน้าตั้งค่า (อัปเดตพร้อม CACHE ใน sw.js ทุกครั้งที่แพ็กใหม่)
+const APP_VERSION = '2.1.1-dev-v20';
 
 // ชิปแทน dropdown (แตะง่ายบนมือถือ/ไอแพด) — ยังเก็บค่าใน <select> ที่ซ่อนไว้
 function renderChips(boxSel, selSel, values, extra = null) {
@@ -556,14 +558,6 @@ function renderSummary() {
     ? `SIM ทั้งหมด ${L.fmt(t.sim)} ชม. แยกตามหน้าที่: ${simDuties.length ? simDuties.map((d) => `${d} ${L.fmt(simByDuty[d])}`).join(' · ') : 'ยังไม่มีข้อมูล'} — ไม่นำไปบวกกับชั่วโมงเครื่องจริง; เฉพาะ SP ${L.fmt(simRealHours)} ชม. รวมในชั่วโมงบินจริง/Excel (รวมยอดยกมาตั้งแต่เป็นนักเรียน)`
     : '';
 
-  // สภาพการบินแยกตามแบบอากาศยาน: แสดงเป็นตารางแยกต่างหาก (ตามคำขอ)
-  // ข้อมูลมาจากยอดยกมา + เที่ยวบิน ตรงกับช่อง I:M ของ Excel Summary ต่อแบบอากาศยาน
-  const condBreakdown = L.conditionBreakdown(t);
-  const condVal = (x, key) => x.parts.find((p) => p.key === key)?.hours || 0;
-  const condRows = condBreakdown.map((x) => `<tr><td>${esc(x.name)}</td>${L.CONDS.map((c) => `<td>${cell(condVal(x, c.key))}</td>`).join('')}<td><b>${L.fmt(x.parts.reduce((s, p) => s + p.hours, 0))}</b></td></tr>`).join('');
-  const condFooter = L.CONDS.map((c) => condBreakdown.reduce((s, x) => s + condVal(x, c.key), 0));
-  const condColSpan = L.CONDS.length + 2;
-
   const today = L.todayISO();
   const since = (days) => {
     const d = new Date();
@@ -584,14 +578,6 @@ function renderSummary() {
         <tbody>${rows || `<tr><td colspan="${duties.length + 2}" class="muted">ยังไม่มีข้อมูล</td></tr>`}</tbody>
         <tfoot><tr><td>รวม</td>${dutyTotals.map((v) => `<td><b>${v ? L.fmt(v) : '–'}</b></td>`).join('')}<td><b>${L.fmt(t.hours)}</b></td></tr></tfoot>
       </table></div>${simNote ? `<p class="muted small" style="margin:8px 0 0">${esc(simNote)}</p>` : ''}</section>
-    <section class="card"><h2>สภาพการบินตามแบบอากาศยาน</h2>
-      <div class="scroll"><table>
-        <thead><tr><th>แบบ</th>${L.CONDS.map((c) => `<th>${SHORT[c.key]}</th>`).join('')}<th>รวมสภาพ</th></tr></thead>
-        <tbody>${condRows || `<tr><td colspan="${condColSpan}" class="muted">ยังไม่มีข้อมูลสภาพการบินแยกตามแบบ</td></tr>`}</tbody>
-        ${condBreakdown.length ? `<tfoot><tr><td>รวม</td>${condFooter.map((v) => `<td><b>${v ? L.fmt(v) : '–'}</b></td>`).join('')}<td><b>${L.fmt(condFooter.reduce((s, v) => s + v, 0))}</b></td></tr></tfoot>` : ''}
-      </table></div>
-      <p class="muted small" style="margin:8px 0 0">รวมยอดยกมา + เที่ยวบิน; ตรงกับคอลัมน์ I:M และ slot เดียวกับหน้าที่ใน Excel Summary. เที่ยวบินหนึ่งมีได้หลายสภาพ จึงเวลา “รวมสภาพ” อาจมากกว่าชั่วโมงบิน</p>
-    </section>
     <section class="card"><h2>ประเภทการบิน</h2><div class="stats">
       ${stat('Single engine', t.single)}${stat('Multi engine', t.multi)}
       ${stat('Simulator', t.sim)}${stat('X-Country', t.xc)}
@@ -610,6 +596,7 @@ function renderAircraftSummary() {
 
 function renderSettings() {
   renderAircraftSummary();
+  $('#version-info').textContent = `Pilot Logbook ${APP_VERSION} · Data Model v2`;
   const u = state.user;
   $('#account-info').textContent = !firebaseReady
     ? 'โหมดในเครื่อง: ข้อมูลอยู่ในเบราว์เซอร์เครื่องนี้เท่านั้น ยังไม่ซิงค์ข้ามอุปกรณ์ (ตั้งค่า Firebase ตามคู่มือใน README)'
