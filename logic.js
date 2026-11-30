@@ -314,6 +314,48 @@ const SOLO_OPENING = [[65, 5], [66, 6]];
 // BQ=X-Country, BY=Night Un-aided, CG=NVG, CO=IFR, CW=IMC
 const CONDITION_OPENING = [['xc', 68], ['nightUn', 76], ['nvg', 84], ['ifr', 92], ['imc', 100]];
 
+// ไฟล์ Excel ส่วนใหญ่มีเฉพาะยอดรวมสภาพการบินที่ T:X (ช่อง BQ:DD ว่าง)
+// → ถ้าไม่มีข้อมูลแยกตามแบบเลย ให้จัดสรรตามสัดส่วนชั่วโมงจริงของแต่ละแบบ
+// (0.1 ชม.ต่อหน่วย กระจายเศษด้วยวิธี largest remainder → ผลรวมตรงยอดรวมเสมอ)
+function allocateOpeningConditions(t, names, idx) {
+  const allocated = [];
+  for (const c of CONDS) {
+    const total = num(t[c.key]);
+    if (total <= 0) continue;
+    const inSlots = Object.values(t.byAircraftCondition).reduce((s, m) => addHours(s, num(m?.[c.key])), 0);
+    if (inSlots > 1e-8) continue; // มีข้อมูลแยกตามแบบแล้ว ไม่แตะ
+    const weights = names.slice(0, 8).map((name) => {
+      if (!name) return null;
+      const a = idx.byName.get(upper(name));
+      const id = a?.id || upper(name);
+      const duties = t.byAircraftDuty[id] || {};
+      const byDuty = a?.kind === 'sim'
+        ? num(duties.SP) // SIM ที่ไม่ใช่ SP ไม่ใช่ชั่วโมงบินจริง
+        : Object.values(duties).reduce((s, v) => addHours(s, num(v)), 0);
+      const hours = byDuty > 0 ? byDuty : (a?.kind === 'sim' ? 0 : num(t.byType[id]));
+      return hours > 0 ? { id, hours } : null;
+    }).filter(Boolean);
+    const weightSum = weights.reduce((s, x) => addHours(s, x.hours), 0);
+    if (weightSum <= 0) continue;
+    const units = Math.round(total * 10);
+    const parts = weights.map((x) => {
+      const exact = units * x.hours / weightSum;
+      const whole = Math.floor(exact + 1e-9);
+      return { id: x.id, whole, frac: exact - whole };
+    });
+    let remain = units - parts.reduce((s, x) => s + x.whole, 0);
+    const order = parts.map((x, i) => ({ i, frac: x.frac })).sort((a, b) => b.frac - a.frac || a.i - b.i);
+    for (let k = 0; k < remain; k++) parts[order[k % order.length].i].whole++;
+    for (const x of parts) {
+      if (!x.whole) continue;
+      t.byAircraftCondition[x.id] ||= {};
+      t.byAircraftCondition[x.id][c.key] = addHours(t.byAircraftCondition[x.id][c.key] || 0, x.whole / 10);
+    }
+    allocated.push({ code: 'OPENING_CONDITION_ALLOCATED', field: c.key, value: total });
+  }
+  if (allocated.length) t._dataIssues = [...(t._dataIssues || []), ...allocated];
+}
+
 // names = ชื่อหัวคอลัมน์ L3:S3 จากไฟล์; canonical key = aircraftId เมื่อรู้จัก
 export function parseOpening(row, names = AIRCRAFT, aircraftList = null) {
   const idx = makeIndex(aircraftList || aircraftRecords);
@@ -352,6 +394,8 @@ export function parseOpening(row, names = AIRCRAFT, aircraftList = null) {
     const a = idx.byName.get(upper(names[slot]));
     if (a) { t.byAircraftDuty[a.id] ||= {}; t.byAircraftDuty[a.id].SOLO = v; }
   }
+  // T:X มียอดรวมแต่ BQ:DD ว่าง → แยกตามแบบให้จากสัดส่วนชั่วโมงจริง
+  allocateOpeningConditions(t, names, idx);
   t.sim = Object.entries(t.byType).reduce((s, [k, v]) => idx.byId.get(k)?.kind === 'sim' ? s + v : s, 0);
   // I23 เป็นชั่วโมงบินจริง; SIM นอก SP ยังอยู่ในคอลัมน์ L:S → เก็บยอดที่กรอกทั้งหมดแยกต่างหาก
   t.loggedHours = Math.max(t.hours, Object.values(t.byType).reduce((s, v) => addHours(s, v), 0));
