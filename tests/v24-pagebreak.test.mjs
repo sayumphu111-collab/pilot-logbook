@@ -72,5 +72,40 @@ test('Audit v24: Migration v2 เก็บ pageBreaks ลง config', () => {
     opening: null,
     pageBreaks: [{ beforeDate: '2026-01-09', mode: 'manual', blankRows: 2 }],
   });
-  assert.deepEqual(out.config.pageBreaks, [{ id: 'pb_1', afterDate: '', beforeDate: '2026-01-09', mode: 'manual', blankRows: 2 }]);
+  assert.deepEqual(out.config.pageBreaks, [{ id: 'pb_1', kind: 'page', afterDate: '', beforeDate: '2026-01-09', mode: 'manual', blankRows: 2 }]);
+});
+
+test('Audit v27: แยกชนิด page/blank และอนุญาตสองจุดที่วันเดียวกันได้', () => {
+  const list = normalizePageBreaks([
+    { id: 'p1', kind: 'page', beforeDate: '2026-01-09', mode: 'manual', blankRows: 2 },
+    { id: 'b1', kind: 'blank', beforeDate: '2026-01-09', blankRows: 1 },
+    { id: 'b2', kind: 'blank', beforeDate: '2026-01-09', blankRows: 3 }, // ซ้ำชนิด/วันที่ → ถูกกรอง
+  ]);
+  assert.equal(list.length, 2);
+  assert.deepEqual(list.map((b) => b.kind), ['page', 'blank']);
+  assert.equal(list[1].blankRows, 1);
+  assert.equal(list[1].mode, 'manual');
+
+  setPageBreaks(list);
+  assert.equal(validatePageBreak({ id: 'p1', kind: 'page', beforeDate: '2026-01-09', mode: 'manual', blankRows: 2 }), '');
+  assert.equal(validatePageBreak({ id: 'b1', kind: 'blank', beforeDate: '2026-01-09', blankRows: 1 }), '');
+  assert.match(validatePageBreak({ id: 'b2', kind: 'blank', beforeDate: '2026-01-09', blankRows: 2 }), /มีจุดเว้นแถวว่าง/);
+  assert.match(validatePageBreak({ kind: 'blank', beforeDate: '2026-01-09', blankRows: 0 }), /1–17/);
+  setPageBreaks([]);
+});
+
+test('Audit v27: โหมดเว้นบรรทัดใส่แถวว่างตามจำนวน ไม่บังคับขึ้นหน้า', () => {
+  const flights = [F('a', '2026-01-01'), F('b', '2026-01-09')];
+  const rules = [
+    { id: 'p1', kind: 'page', beforeDate: '2026-01-09', mode: 'manual', blankRows: 2 },
+    { id: 'b1', kind: 'blank', beforeDate: '2026-01-09', blankRows: 1 },
+  ];
+  const expanded = expandRowsWithBreaks(flights, rules);
+  assert.deepEqual(expanded.map((r) => (r.__blank ? `${r.kind}:${r.blankIndex}` : r.id)), ['a', 'page:1', 'page:2', 'blank:1', 'b']);
+  assert.equal(blankRowsForBreak(rules[1], 3), 1);
+  // ไม่บังคับขึ้นหน้าใหม่: ยังอยู่หน้าเดียวกัน (ข้อมูล 2 + ว่าง 3 = 5 แถว)
+  const pages = paginate(flights, null, rules);
+  assert.equal(pages.length, 1);
+  assert.equal(pages[0].rows.length, 5);
+  assert.deepEqual(sumFlights(expanded), sumFlights(flights));
 });

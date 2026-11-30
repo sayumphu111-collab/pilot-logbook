@@ -91,7 +91,7 @@ const LS = {
 
 const SHORT = { xc: 'XC', nightUn: 'Night', nvg: 'NVG', ifr: 'IFR', imc: 'IMC' };
 // เลขเวอร์ชันที่โชว์ในหน้าตั้งค่า (อัปเดตพร้อม CACHE ใน sw.js ทุกครั้งที่แพ็กใหม่)
-const APP_VERSION = '2.1.1-dev-v26';
+const APP_VERSION = '2.1.1-dev-v27';
 
 // ชิปแทน dropdown (แตะง่ายบนมือถือ/ไอแพด) — ยังเก็บค่าใน <select> ที่ซ่อนไว้
 function renderChips(boxSel, selSel, values, extra = null) {
@@ -503,8 +503,10 @@ function refreshSuggestions() {
 
 // ---------------------------------------------------------------- รายการ
 function blankRow(f) {
+  const label = f.kind === 'blank' ? 'เว้นบรรทัดว่างก่อน' : 'ขึ้นหน้าใหม่ก่อน';
+  const showCount = f.kind === 'blank' || f.mode === 'manual';
   return `<div class="pb-blank" data-break="${esc(f.breakId)}">
-    <span class="f-main"><span class="f-top"><span class="f-no">—</span><span class="f-route">แถวว่าง · ขึ้นหน้าใหม่ก่อน ${esc(L.dmy(f.beforeDate))}${f.mode === 'manual' ? ` (${f.blankRows} แถว)` : ''}</span></span></span>
+    <span class="f-main"><span class="f-top"><span class="f-no">—</span><span class="f-route">แถวว่าง · ${label} ${esc(L.dmy(f.beforeDate))}${showCount ? ` (${f.blankRows} แถว)` : ''}</span></span></span>
   </div>`;
 }
 
@@ -882,34 +884,49 @@ function initAircraftEditor() {
   });
 }
 
-// ---------- แถวว่างเพื่อขึ้นหน้าใหม่ในสมุดจริง ----------
+// ---------- แถวว่างในสมุดจริง (ขึ้นหน้าใหม่ / เว้นบรรทัด) ----------
 function renderPageBreaks() {
   const box = $('#pagebreak-list');
   if (!box) return;
   const list = L.getPageBreaks();
   if (!list.length) { box.innerHTML = '<div class="empty small">ยังไม่มีจุดใส่แถวว่าง</div>'; return; }
-  box.innerHTML = list.map((b, i) => `<div class="pb-item" data-id="${esc(b.id)}">
-    <span class="pb-label">#${i + 1} ${b.afterDate ? `${esc(L.dmy(b.afterDate))} → ` : ''}${esc(L.dmy(b.beforeDate))}</span>
-    <span class="muted small">${b.mode === 'manual' ? `ว่าง ${b.blankRows} แถว` : 'อัตโนมัติ (ให้วันนี้ขึ้นหน้าใหม่)'}</span>
-    <span class="pb-acts"><button type="button" class="btn tiny" data-pb-act="edit">แก้</button><button type="button" class="btn tiny" data-pb-act="del">ลบ</button></span>
-  </div>`).join('');
+  box.innerHTML = list.map((b, i) => {
+    const isBlank = b.kind === 'blank';
+    const kindLabel = isBlank ? 'เว้นบรรทัด' : 'ขึ้นหน้าใหม่';
+    const detail = isBlank ? `ว่าง ${b.blankRows} แถว` : b.mode === 'manual' ? `ว่าง ${b.blankRows} แถว` : 'อัตโนมัติ (ให้วันนี้ขึ้นหน้าใหม่)';
+    return `<div class="pb-item" data-id="${esc(b.id)}">
+      <span class="pb-label">#${i + 1} [${kindLabel}] ${b.afterDate ? `${esc(L.dmy(b.afterDate))} → ` : ''}${esc(L.dmy(b.beforeDate))}</span>
+      <span class="muted small">${detail}</span>
+      <span class="pb-acts"><button type="button" class="btn tiny" data-pb-act="edit">แก้</button><button type="button" class="btn tiny" data-pb-act="del">ลบ</button></span>
+    </div>`;
+  }).join('');
 }
 
 function initPageBreaks() {
+  const kind = $('#pb-kind');
   const mode = $('#pb-mode');
   const count = $('#pb-count');
   const countLabel = $('#pb-count-label');
   const errBox = $('#pb-error');
   const syncForm = () => {
-    const manual = mode.value === 'manual';
+    const isBlank = kind.value === 'blank';
+    $('#pb-mode-label').hidden = isBlank;
+    mode.hidden = isBlank;
+    mode.disabled = isBlank;
+    if (isBlank) mode.value = 'manual';
+    const manual = isBlank || mode.value === 'manual';
     count.hidden = !manual;
     countLabel.hidden = !manual;
+    count.min = isBlank ? '1' : '0';
+    countLabel.textContent = isBlank ? 'จำนวนแถวว่าง (1–17)' : 'จำนวนแถวว่าง (0–17)';
+    $('#pb-before-label').textContent = isBlank ? 'วันที่ก่อนแถวว่าง' : 'วันที่ที่ต้องการเริ่มหน้าใหม่';
     errBox.hidden = true;
   };
   const clearForm = () => {
     pageBreakEditing = null;
     $('#pb-after').value = '';
     $('#pb-before').value = '';
+    kind.value = 'page';
     mode.value = 'auto';
     count.value = '0';
     syncForm();
@@ -923,11 +940,13 @@ function initPageBreaks() {
     toast(msg);
     saveConfig();
   };
+  kind.addEventListener('change', syncForm);
   mode.addEventListener('change', syncForm);
   $('#pb-clear').addEventListener('click', clearForm);
   $('#pb-save').addEventListener('click', () => {
     const draft = {
       id: pageBreakEditing || uuid(),
+      kind: kind.value,
       afterDate: $('#pb-after').value,
       beforeDate: $('#pb-before').value,
       mode: mode.value,
@@ -935,7 +954,7 @@ function initPageBreaks() {
     };
     const err = L.validatePageBreak(draft);
     if (err) { errBox.textContent = err; errBox.hidden = false; return; }
-    const list = state.pageBreaks.filter((b) => b.id !== draft.id && b.beforeDate !== draft.beforeDate);
+    const list = state.pageBreaks.filter((b) => b.id !== draft.id);
     list.push(draft);
     commit(list, pageBreakEditing ? 'อัปเดตจุดแถวว่างแล้ว' : 'เพิ่มจุดแถวว่างแล้ว');
     clearForm();
@@ -953,6 +972,7 @@ function initPageBreaks() {
       return;
     }
     pageBreakEditing = id;
+    kind.value = item.kind || 'page';
     $('#pb-after').value = item.afterDate || '';
     $('#pb-before').value = item.beforeDate;
     mode.value = item.mode;

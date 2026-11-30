@@ -173,18 +173,23 @@
     </section>
 
     <section class="card">
-      <h2>แถวว่างเพื่อขึ้นหน้าใหม่ในสมุดจริง</h2>
-      <p class="muted small">สมุดแต่ละหน้ามี 18 แถว เลือกวันที่ที่ต้องการให้เป็นแถวแรกของหน้าใหม่ ระบบจะใส่แถวว่างให้ก่อนวันนั้น (หรือกำหนดจำนวนเองก็ได้) แถวว่างแสดงในรายการและส่งออก Excel ด้วย แต่ไม่นับชั่วโมง</p>
+      <h2>แถวว่างในสมุดจริง</h2>
+      <p class="muted small">เลือกวันที่ (หรือช่วงวันที่) แล้วเลือกได้ 2 แบบ: <b>ขึ้นหน้าใหม่</b> — ใส่แถวว่างให้ครบ 18 แถวต่อหน้า หรือ <b>เว้นบรรทัด</b> — ใส่แถวว่างตามจำนวนที่ระบุโดยไม่บังคับขึ้นหน้า แถวว่างโชว์ในรายการและส่งออก Excel ด้วย แต่ไม่นับชั่วโมง</p>
       <div id="pagebreak-list" class="pb-list"></div>
       <div class="pb-form">
-        <label class="lbl" for="pb-mode">วิธีใส่</label>
+        <label class="lbl" for="pb-kind">ประเภท</label>
+        <select id="pb-kind">
+          <option value="page">ขึ้นหน้าใหม่ก่อนวันที่เลือก</option>
+          <option value="blank">เว้นบรรทัดว่างก่อนวันที่เลือก</option>
+        </select>
+        <label class="lbl" id="pb-mode-label" for="pb-mode">วิธีใส่</label>
         <select id="pb-mode">
           <option value="auto">อัตโนมัติ — ให้วันที่เลือกขึ้นหน้าใหม่</option>
           <option value="manual">กำหนดจำนวนแถวเอง</option>
         </select>
         <label class="lbl" for="pb-after">วันที่ก่อนหน้า (ไม่บังคับ)</label>
         <input id="pb-after" type="date">
-        <label class="lbl" for="pb-before">วันที่ที่ต้องการเริ่มหน้าใหม่</label>
+        <label class="lbl" id="pb-before-label" for="pb-before">วันที่ที่ต้องการเริ่มหน้าใหม่</label>
         <input id="pb-before" type="date">
         <label class="lbl" id="pb-count-label" for="pb-count" hidden>จำนวนแถวว่าง (0–17)</label>
         <input id="pb-count" type="number" min="0" max="17" step="1" value="0" hidden>

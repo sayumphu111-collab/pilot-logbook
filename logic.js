@@ -201,43 +201,61 @@ export function excelCoverageGaps(flights, opening = null, aircraft = getAircraf
 
 export const PAGE_SIZE = 18;
 
-// ---------- แถวว่างเพื่อขึ้นหน้าใหม่ในสมุดจริง ----------
+// ---------- แถวว่างในสมุดจริง ----------
 // เก็บเป็นจุด ("ก่อนวันที่นี้") ไม่ใช่ flight ปลอม → ไม่กระทบยอด/การนำเข้า
-// mode auto = คำนวณแถวว่างให้จำนวนแถวก่อนหน้าวันที่เป็นรอบ 18 พอดี
-// mode manual = ใส่จำนวนแถวที่ผู้ใช้ระบุ (0–17)
+// kind page  = บังคับขึ้นหน้าใหม่: auto คำนวณให้ครบ 18 แถว / manual ระบุ 0–17
+// kind blank = เว้นบรรทัดว่างอย่างเดียว (ไม่บังคับขึ้นหน้าใหม่) ระบุ 1–17
+// รองรับทั้งสองแบบที่วันเดียวกันได้ (คนละ kind) → ใส่ page ก่อน แล้ว blank ตามหลัง
 const isISODate = (v) => /^\d{4}-\d{2}-\d{2}$/.test(String(v || '')) && parseDateText(String(v)) === String(v);
+
+const breakKey = (b) => `${b?.kind === 'blank' ? 'blank' : 'page'}|${b?.afterDate || ''}|${b?.beforeDate || ''}`;
 
 export function normalizePageBreaks(list = []) {
   const seen = new Set();
   return (Array.isArray(list) ? list : []).map((b, i) => {
     const beforeDate = String(b?.beforeDate ?? '').trim();
     const afterDate = String(b?.afterDate ?? '').trim();
+    const kind = b?.kind === 'blank' ? 'blank' : 'page';
     const rawRows = Number(b?.blankRows);
+    let blankRows = Number.isFinite(rawRows) ? Math.max(0, Math.min(PAGE_SIZE - 1, Math.round(rawRows))) : 0;
+    if (kind === 'blank' && blankRows < 1) blankRows = 1; // เว้นบรรทัดต้องมีอย่างน้อย 1 แถว
     return {
       id: String(b?.id || `pb_${i + 1}`).slice(0, 64),
+      kind,
       afterDate: isISODate(afterDate) ? afterDate : '',
       beforeDate: isISODate(beforeDate) ? beforeDate : '',
-      mode: b?.mode === 'manual' ? 'manual' : 'auto',
-      blankRows: Number.isFinite(rawRows) ? Math.max(0, Math.min(PAGE_SIZE - 1, Math.round(rawRows))) : 0,
+      mode: kind === 'blank' ? 'manual' : (b?.mode === 'manual' ? 'manual' : 'auto'),
+      blankRows,
     };
-  }).filter((b) => b.beforeDate && !seen.has(b.beforeDate) && seen.add(b.beforeDate))
-    .sort((a, b) => a.beforeDate.localeCompare(b.beforeDate) || a.afterDate.localeCompare(b.afterDate));
+  }).filter((b) => b.beforeDate && !seen.has(breakKey(b)) && seen.add(breakKey(b)))
+    .sort((a, b) => a.beforeDate.localeCompare(b.beforeDate)
+      || a.afterDate.localeCompare(b.afterDate)
+      || (a.kind === b.kind ? 0 : a.kind === 'page' ? -1 : 1)
+      || a.id.localeCompare(b.id));
 }
 export const getPageBreaks = () => pageBreaks.map((b) => ({ ...b }));
 export function setPageBreaks(list = []) { pageBreaks = normalizePageBreaks(list); }
 
 export function validatePageBreak(b) {
-  if (!isISODate(b?.beforeDate)) return 'เลือกวันที่ที่ต้องการให้ขึ้นหน้าใหม่ (รูปแบบ ปี-เดือน-วัน)';
+  const kind = b?.kind === 'blank' ? 'blank' : 'page';
+  if (!isISODate(b?.beforeDate)) return kind === 'blank' ? 'เลือกวันที่ก่อนแถวว่าง (รูปแบบ ปี-เดือน-วัน)' : 'เลือกวันที่ที่ต้องการให้ขึ้นหน้าใหม่ (รูปแบบ ปี-เดือน-วัน)';
   if (b.afterDate && !isISODate(b.afterDate)) return 'วันที่ก่อนหน้าไม่ถูกต้อง';
-  if (b.afterDate && b.afterDate >= b.beforeDate) return 'วันที่ก่อนหน้าต้องน้อยกว่าวันที่ที่เริ่มหน้าใหม่';
-  if (b.mode === 'manual' && (!Number.isInteger(Number(b.blankRows)) || Number(b.blankRows) < 0 || Number(b.blankRows) >= PAGE_SIZE)) {
+  if (b.afterDate && b.afterDate >= b.beforeDate) return kind === 'blank' ? 'วันที่ก่อนหน้าต้องน้อยกว่าวันที่เริ่มแถวว่าง' : 'วันที่ก่อนหน้าต้องน้อยกว่าวันที่ที่เริ่มหน้าใหม่';
+  if (kind === 'blank') {
+    if (!Number.isInteger(Number(b.blankRows)) || Number(b.blankRows) < 1 || Number(b.blankRows) >= PAGE_SIZE) {
+      return `จำนวนแถวว่างต้องเป็นเลขจำนวนเต็ม 1–${PAGE_SIZE - 1}`;
+    }
+  } else if (b.mode === 'manual' && (!Number.isInteger(Number(b.blankRows)) || Number(b.blankRows) < 0 || Number(b.blankRows) >= PAGE_SIZE)) {
     return `จำนวนแถวว่างต้องเป็นเลขจำนวนเต็ม 0–${PAGE_SIZE - 1}`;
   }
-  if (pageBreaks.some((x) => x.beforeDate === b.beforeDate && x.id !== b.id)) return 'มีจุดใส่แถวว่างสำหรับวันนี้แล้ว';
+  if (pageBreaks.some((x) => breakKey(x) === breakKey({ ...b, kind }) && x.id !== b.id)) {
+    return kind === 'blank' ? 'มีจุดเว้นแถวว่างสำหรับช่วงนี้แล้ว' : 'มีจุดใส่แถวว่างสำหรับวันนี้แล้ว';
+  }
   return '';
 }
 
 export function blankRowsForBreak(br, rowsBefore) {
+  if (br?.kind === 'blank') return Math.max(1, Math.min(PAGE_SIZE - 1, Math.round(Number(br.blankRows) || 1)));
   if (br?.mode === 'manual') return Math.max(0, Math.min(PAGE_SIZE - 1, Math.round(Number(br.blankRows) || 0)));
   return (PAGE_SIZE - (rowsBefore % PAGE_SIZE)) % PAGE_SIZE;
 }
@@ -256,7 +274,7 @@ export function expandRowsWithBreaks(sorted = [], breaks = null) {
       for (let j = 1; j <= count; j++) {
         out.push({
           __blank: true, id: `blank:${br.id}:${j}`, no: 0, date: br.beforeDate,
-          breakId: br.id, afterDate: br.afterDate, mode: br.mode, blankRows: count, blankIndex: j, hours: 0,
+          breakId: br.id, kind: br.kind, afterDate: br.afterDate, mode: br.mode, blankRows: count, blankIndex: j, hours: 0,
         });
       }
     }
