@@ -91,7 +91,7 @@ const LS = {
 
 const SHORT = { xc: 'XC', nightUn: 'Night', nvg: 'NVG', ifr: 'IFR', imc: 'IMC' };
 // เลขเวอร์ชันที่โชว์ในหน้าตั้งค่า (อัปเดตพร้อม CACHE ใน sw.js ทุกครั้งที่แพ็กใหม่)
-const APP_VERSION = '2.1.1-dev-v28';
+const APP_VERSION = '2.1.1-dev-v29';
 
 // ชิปแทน dropdown (แตะง่ายบนมือถือ/ไอแพด) — ยังเก็บค่าใน <select> ที่ซ่อนไว้
 function renderChips(boxSel, selSel, values, extra = null) {
@@ -513,12 +513,13 @@ function blankRow(f) {
 function flightRow(f, no) {
   const route = [f.dep, f.dest].filter(Boolean).join(' → ');
   const minis = L.CONDS.filter((c) => L.num(f[c.key]) > 0).map((c) => `<span class="mini">${SHORT[c.key]}</span>`).join('');
-  const meta = [f.mission, f.note].filter(Boolean).map(esc).join(' · ');
+  const meta = [f.mission].filter(Boolean).map(esc).join(' · ');
   return `<button class="flight" data-id="${esc(f.id)}" data-type="${esc(f.type)}" style="--t:${typeColor(f.type)}">
     <span class="f-main">
       <span class="f-top"><span class="f-no">#${no}</span><span>${L.dmy(f.date)}</span><span class="f-type">${esc(f.type)}${f.number ? ' ' + esc(f.number) : ''}</span><span class="tag">${esc(f.duty)}</span></span>
       ${route ? `<span class="f-route">${esc(route)}</span>` : ''}
       ${minis || meta ? `<span class="f-meta">${minis}${meta}</span>` : ''}
+      ${f.note ? `<span class="f-note">หมายเหตุ: ${esc(f.note)}</span>` : ''}
     </span>
     <span class="f-hours"><b>${L.fmt(f.hours)}</b><small>ชม.</small></span>
   </button>`;

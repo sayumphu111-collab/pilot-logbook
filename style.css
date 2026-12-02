@@ -179,6 +179,7 @@ dialog .actions { position: static; margin: 12px 0 0; padding: 0; background: no
 .f-hours small { color: var(--muted); font-size: .72rem; }
 .tag { font-size: .72rem; font-weight: 700; padding: 1px 8px; border-radius: 6px; background: color-mix(in srgb, var(--primary) 14%, transparent); color: var(--primary); }
 .mini { font-size: .68rem; font-weight: 600; padding: 0 6px; border-radius: 5px; border: 1px solid var(--line); color: var(--muted); margin-right: 4px; }
+.f-note { display: block; margin-top: 4px; padding: 3px 8px; border-left: 3px solid var(--line); border-radius: 4px; background: var(--surface-2); font-size: .82rem; color: var(--muted); overflow-wrap: anywhere; }
 .flight[data-type="AW139"] { --t: #2f7f6d; } .flight[data-type="AW149"] { --t: #2c6ea6; }
 .flight[data-type="AS550"] { --t: #b8693a; } .flight[data-type="BELL212"] { --t: #8a5ca8; }
 .flight[data-type="UH1"] { --t: #7f8f34; } .flight[data-type="H269"] { --t: #b08a2e; }
