@@ -208,9 +208,6 @@ tfoot td { font-weight: 700; border-bottom: 0; }
 .stat { border: 1px solid var(--line); background: var(--surface-2); border-radius: 12px; padding: 10px 12px; }
 .stat b { display: block; font-size: 1.3rem; font-variant-numeric: tabular-nums; }
 .stat span { font-size: .8rem; color: var(--muted); }
-.stat.recent-stat { min-width: 0; }
-.stat .recent-types { display: block; margin-top: 5px; font-size: .72rem; line-height: 1.25; color: var(--muted); overflow-wrap: anywhere; }
-.recent-stats { grid-template-columns: repeat(3, 1fr); }
 .bar-row { --t: var(--primary); display: grid; grid-template-columns: 4.8em 1fr 4.2em; align-items: center; gap: 10px; margin-bottom: 10px; font-size: .92rem; }
 .bar-row b { text-align: right; font-variant-numeric: tabular-nums; }
 .bar { height: 12px; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--line); overflow: hidden; }
