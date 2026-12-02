@@ -197,6 +197,7 @@ dialog .actions { position: static; margin: 12px 0 0; padding: 0; background: no
 .btn.tiny { padding: 4px 10px; font-size: .78rem; border-radius: 8px; }
 
 /* ============ สรุป ============ */
+.opening-note p { white-space: pre-wrap; overflow-wrap: anywhere; margin-bottom: 0; }
 .scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; }
 table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
 th, td { padding: 9px 10px; text-align: right; border-bottom: 1px solid var(--line); white-space: nowrap; }

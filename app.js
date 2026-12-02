@@ -91,7 +91,7 @@ const LS = {
 
 const SHORT = { xc: 'XC', nightUn: 'Night', nvg: 'NVG', ifr: 'IFR', imc: 'IMC' };
 // เลขเวอร์ชันที่โชว์ในหน้าตั้งค่า (อัปเดตพร้อม CACHE ใน sw.js ทุกครั้งที่แพ็กใหม่)
-const APP_VERSION = '2.1.1-dev-v29';
+const APP_VERSION = '2.1.1-dev-v30';
 
 // ชิปแทน dropdown (แตะง่ายบนมือถือ/ไอแพด) — ยังเก็บค่าใน <select> ที่ซ่อนไว้
 function renderChips(boxSel, selSel, values, extra = null) {
@@ -606,6 +606,7 @@ function renderSummary() {
   const bars = barKeys.map((k) => `<div class="bar-row" data-type="${esc(nameOf(k))}" style="--t:${typeColor(nameOf(k))}"><span>${esc(nameOf(k))}</span><div class="bar"><i style="width:${((barVal(k) / maxH) * 100).toFixed(1)}%"></i></div><b>${L.fmt(barVal(k))}</b></div>`).join('');
 
   $('#summary').innerHTML = `
+    ${t.note ? `<section class="card opening-note"><h2>หมายเหตุยอดยกมา</h2><p class="muted small">${esc(t.note)}</p></section>` : ''}
     <section class="card"><h2>สัดส่วนตามแบบอากาศยาน</h2>${bars || '<p class="muted">ยังไม่มีข้อมูล</p>'}</section>
     <section class="card"><h2>ชั่วโมงบินตามแบบ × หน้าที่</h2>
       <div class="scroll"><table>
@@ -691,17 +692,20 @@ function openOpeningDialog() {
     <div class="scroll"><table><thead><tr><th>แบบ</th>${L.CONDS.map((c) => `<th>${SHORT[c.key] || c.label}</th>`).join('')}</tr></thead>
     <tbody>${L.AIRCRAFT.map((ty) => { const a = L.aircraftByName(ty); const key = a?.id || ty; return `<tr><td>${esc(ty)}</td>${L.CONDS.map((c) => { const v = o.byAircraftCondition?.[key]?.[c.key] ?? o.byTypeCondition?.[`${key}|${c.key}`] ?? o.byTypeCondition?.[`${ty}|${c.key}`]; return `<td><input type="number" step="0.1" min="0" inputmode="decimal" data-c="${esc(ty)}|${c.key}" value="${val(v)}"></td>`; }).join('')}</tr>`; }).join('')}</tbody></table></div>${unmappedNote}${hiddenNote}
     <div class="sect">ยอดรวมอื่น ๆ <span class="muted small">(เว้นว่างให้คำนวณอัตโนมัติ: รวม/Single/Multi; สภาพการบินคำนวณจากตารางด้านบนถ้ากรอก)</span></div>
-    <div class="grid2">${GENERAL.map(([k, label]) => `<label>${label}<input type="number" step="0.1" min="0" inputmode="decimal" data-g="${k}" value="${val(o[k])}"></label>`).join('')}</div>`;
+    <div class="grid2">${GENERAL.map(([k, label]) => `<label>${label}<input type="number" step="0.1" min="0" inputmode="decimal" data-g="${k}" value="${val(o[k])}"></label>`).join('')}</div>
+    <label class="field">หมายเหตุยอดยกมา <small class="muted">(แสดงที่หน้าสรุปในแอป ไม่เปลี่ยนยอดตัวเลข ไม่ได้ส่งออก Excel)</small>
+      <input id="opening-note" type="text" maxlength="500" value="${esc(o.note || '')}" placeholder="เช่น ยอด Single engine รวมชั่วโมง SIM ตอนเรียนศิษย์การบินแล้ว">
+    </label>`;
   $('#dlg-opening').returnValue = '';
   $('#dlg-opening').showModal();
 }
 
 function saveOpeningFromDialog() {
-  const inputs = [...document.querySelectorAll('#opening-fields input:not(:disabled)')];
+  const inputs = [...document.querySelectorAll('#opening-fields input[type="number"]:not(:disabled)')];
   const invalid = inputs.find((inp) => inp.value !== '' && !L.isValidHourIncrement(L.num(inp.value), { allowZero: true }));
   if (invalid) { toast('ยอดยกมาต้องใช้ทศนิยม 1 ตำแหน่ง เช่น 12.3 ชั่วโมง', 5000); invalid.focus(); return false; }
 
-  const edits = { duties: [], conditions: [], general: {} };
+  const edits = { duties: [], conditions: [], general: { note: document.querySelector('#opening-note')?.value.trim() || '' } };
   // รวมช่อง disabled ด้วย เพราะตารางยังโชว์ค่าอยู่ → ต้องคงไว้ไม่ให้หายตอนบันทึก
   for (const inp of document.querySelectorAll('#opening-fields [data-k]')) {
     const v = L.num(inp.value);
@@ -1486,7 +1490,7 @@ async function main() {
   $('#btn-logout').addEventListener('click', () => backend.signOut());
   $('#btn-opening').addEventListener('click', openOpeningDialog);
   // ตรวจยอดก่อนปิด dialog — ถ้าเจอค่าผิดความละเอียดให้ค้างหน้าต่างไว้ให้แก้
-  $('#btn-opening-save').addEventListener('click', () => { if (saveOpeningFromDialog()) $('#dlg-opening').close('save'); });
+  $('#btn-opening-save').addEventListener('click', () => { if (saveOpeningFromDialog()) { $('#dlg-opening').close('save'); renderCurrent(); } });
   $('#btn-export-xlsx').addEventListener('click', exportXlsx);
   $('#btn-download-template').addEventListener('click', downloadTemplate);
   $('#btn-export-json').addEventListener('click', exportJson);

@@ -71,11 +71,12 @@ test('parseOpening อ่านสภาพการบินต่อ slot จ�
 });
 
 test('addTotals รวม byAircraftCondition จากยอดยกมาและข้อมูลอื่น', () => {
-  const a = sanitizeOpening({ byAircraftCondition: { aw: { xc: 0.2 } } }, config);
+  const a = sanitizeOpening({ note: 'หมายเหตุยอดยกมาสำหรับแสดงผล', byAircraftCondition: { aw: { xc: 0.2 } } }, config);
   const b = sanitizeOpening({ byAircraftCondition: { aw: { xc: 0.3 } } }, config);
   const t = addTotals(a, b);
   assert.equal(t.byAircraftCondition.aw.xc, 0.5);
   assert.equal(t.xc, 0.5);
+  assert.equal(t.note, 'หมายเหตุยอดยกมาสำหรับแสดงผล'); // note แสดงผล ไม่เปลี่ยนยอด
 });
 
 test('hasOpeningData ตรวจพบยอดยกมาที่มีแต่สภาพการบิน (ไม่ต้องมี hours/duty)', () => {

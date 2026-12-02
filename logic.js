@@ -309,6 +309,7 @@ export function emptyTotals() {
   return {
     hours: 0, loggedHours: 0, single: 0, multi: 0, sim: 0,
     xc: 0, nightUn: 0, nvg: 0, ifr: 0, imc: 0,
+    note: '',
     byType: {}, byTypeDuty: {}, byAircraftDuty: {}, byAircraftCondition: {},
   };
 }
@@ -346,6 +347,7 @@ export function addFlight(t, f, idx = index) {
 export function addTotals(a, b) {
   const t = emptyTotals();
   for (const k of ['hours', 'loggedHours', 'single', 'multi', 'sim', 'xc', 'nightUn', 'nvg', 'ifr', 'imc']) t[k] = addHours(num(a?.[k]), num(b?.[k]));
+  t.note = clean(a?.note) || clean(b?.note);
   t._dataIssues = [...(Array.isArray(a?._dataIssues) ? a._dataIssues : []), ...(Array.isArray(b?._dataIssues) ? b._dataIssues : [])];
   for (const src of [a, b]) {
     for (const [k, v] of Object.entries(src?.byType || {})) t.byType[k] = addHours(t.byType[k] || 0, num(v));
@@ -673,6 +675,7 @@ export function sanitizeOpening(o, aircraftList = null) {
   if (!o || typeof o !== 'object') return null;
   const idx = makeIndex(aircraftList || aircraftRecords);
   const t = emptyTotals();
+  t.note = clean(o.note).slice(0, 500);
   const invalid = Array.isArray(o._dataIssues) ? [...o._dataIssues] : [];
   const scalarKeys = ['hours', 'loggedHours', 'single', 'multi', 'sim', 'xc', 'nightUn', 'nvg', 'ifr', 'imc'];
   for (const k of scalarKeys) {
@@ -815,6 +818,7 @@ export function mergeOpeningEdits(prev, edits, aircraftList = null) {
   const t = emptyTotals();
   const round = (v) => Math.round(v * 10) / 10;
   const invalid = Array.isArray(previous._dataIssues) ? [...previous._dataIssues] : [];
+  t.note = previous.note || '';
   const readEdit = (value, field) => {
     const n = num(value);
     if (!isValidHourIncrement(n, { allowZero: true })) {
@@ -876,6 +880,7 @@ export function mergeOpeningEdits(prev, edits, aircraftList = null) {
   }
 
   const general = edits?.general || {};
+  if (Object.prototype.hasOwnProperty.call(general, 'note')) t.note = clean(general.note).slice(0, 500);
   for (const k of ['loggedHours', 'single', 'multi']) t[k] = num(general[k]);
   t.hours = num(general.hours);
   for (const c of CONDS) {
