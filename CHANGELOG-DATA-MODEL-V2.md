@@ -4,6 +4,7 @@
 
 ## สรุปแพตช์ล่าสุด
 
+- **ฟอนต์คอลัมน์วันที่ `B4:B21` เป็น IBM Plex Sans Thai (v41):** เปลี่ยน `fontId` ของ 4 style ที่ใช้เฉพาะคอลัมน์ B (`151, 161, 172, 173`) ไปใช้ฟอนต์ IBM Plex Sans Thai 14 สีน้ำเงิน (`fontId=13`) ที่เพิ่มไว้ใน v40; คงขนาด/สี/รูปแบบวันที่/ขอบ/พื้น/alignment เดิม; ไม่กระทบ `C` (Type), `H` (Duty), `B3` และ `B22`; `APP_VERSION`/`CACHE` บั้มป์เป็น v41
 - **ฟอนต์ไทยใน Excel: IBM Plex Sans Thai เฉพาะคอลัมน์ที่อาจมีข้อความไทย (v40):** เพิ่มฟอนต์ `IBM Plex Sans Thai` 3 น้ำหนัก/สี (14 ดำ, 14 น้ำเงิน, 12 น้ำเงิน) โดยไม่แก้ฟอนต์เดิม; เปลี่ยนเฉพาะ `Summary!B22`, `BP1:BP28` ทุกชีต S1–S200, `G4:G21` (แยก style ใหม่จาก C ไม่กระทบ Type), และ `E4:F21` (ต้นทาง/ปลายทาง) — คง Montserrat ใน `C` (Type), `H` (Duty), หัวตาราง และตัวเลข; ไม่แตะข้อมูล/สูตร/merge/validation/alignment; `APP_VERSION`/`CACHE` บั้มป์เป็น v40
 - **คืน `sheetViews` ของ Summary เป็นค่าเริ่มต้น (v39):** กลับไปใช้ `<sheetView tabSelected="1" workbookViewId="0"/>` ไม่กำหนด `topLeftCell`/`zoomScale`/`selection` เอง เพื่อให้เปิดชีต Summary ที่มุมซ้ายบน (A1) และ zoom ปกติ; คง width `K:N` และความสูงแถว 22 ตาม v38; `APP_VERSION`/`CACHE` บั้มป์เป็น v39
 - **ปรับ layout หน้า Summary ให้ตรงกับไฟล์ master ที่แนบ (v38):** คืนค่า width `Summary!K:N` เป็น `K=18.26953125`, `L:M=19.26953125`, `N=17.36328125`; คืนความสูงแถว 22 เป็น `21.5` (ไม่บังคับ `customHeight`); คืน `sheetViews` ของ Summary เป็น `topLeftCell="A16"`, `zoomScale=80`, `zoomScaleNormal=80`, selection `K1010`; ไม่แตะข้อมูล/สูตร/สไตล์/merge/validation; `APP_VERSION`/`CACHE` บั้มป์เป็น v38
