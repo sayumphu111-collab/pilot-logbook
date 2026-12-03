@@ -672,6 +672,35 @@ export function ensureFullCalcOnLoad(wbXml) {
   return wbXml.replace(/<\/workbook>/, '<calcPr calcId="124519" fullCalcOnLoad="1"/></workbook>');
 }
 
+// อัปเดต metadata ให้ตรงกับชีตจริงหลังเติมข้อมูล/เพิ่มชีตแบบไดนามิก
+// - docProps/app.xml: จำนวนและรายชื่อ Worksheet ต้องตรงกับ workbook.xml
+// - sharedStrings.xml: count = จำนวน cell ที่อ้าง shared string จริง
+async function syncPackageMetadata(io) {
+  const { getText, setText } = io;
+  const wb = await getText('xl/workbook.xml');
+  const rels = await getText('xl/_rels/workbook.xml.rels');
+  const paths = sheetPaths(wb, rels);
+  const names = [...wb.matchAll(/<sheet\b[^>]*\bname="([^"]*)"/g)].map((m) => m[1]);
+  try {
+    const app = await getText('docProps/app.xml');
+    if (app) {
+      const titles = `<TitlesOfParts><vt:vector size="${names.length}" baseType="lpstr">${names.map((n) => `<vt:lpstr>${n}</vt:lpstr>`).join('')}</vt:vector></TitlesOfParts>`;
+      const next = app
+        .replace(/<TitlesOfParts>[\s\S]*?<\/TitlesOfParts>/, titles)
+        .replace(/(<vt:lpstr>Worksheets<\/vt:lpstr><\/vt:variant><vt:variant><vt:i4>)\d+(<\/vt:i4>)/, `$1${names.length}$2`);
+      if (next !== app) await setText('docProps/app.xml', next);
+    }
+  } catch { /* ไม่มี docProps/app.xml ก็ข้าม */ }
+  try {
+    const ss = await getText('xl/sharedStrings.xml');
+    if (ss && /\bcount="/.test(ss)) {
+      let refs = 0;
+      for (const p of Object.values(paths)) refs += ((await getText(p)).match(/<c\b[^>]*\bt="s"/g) || []).length;
+      await setText('xl/sharedStrings.xml', ss.replace(/(<sst\b[^>]*\bcount=")\d+(")/, `$1${refs}$2`));
+    }
+  } catch { /* ไม่มี sharedStrings.xml ก็ข้าม */ }
+}
+
 export async function fillWorkbook(io, pages, opening, aircraft = null, flights = []) {
   const { getText, setText } = io;
   if (pages.length > MAX_PAGES) {
@@ -707,4 +736,5 @@ export async function fillWorkbook(io, pages, opening, aircraft = null, flights 
   }
   await centerS1S200(io, sSheetPaths);
   if (aircraft) await addDynamicSheets(io, aircraft, opening, flights);
+  await syncPackageMetadata(io);
 }
