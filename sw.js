@@ -1,5 +1,5 @@
 // Service worker: เปิดแอปได้ตอนออฟไลน์ (แคชไฟล์แอป + ไลบรารีจาก CDN)
-const CACHE = 'pilot-logbook-v32-recent-by-type-cache';
+const CACHE = 'pilot-logbook-v33-f19-center-cache';
 const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'logic.js', 'xlsxfill.js', 'backend.js', 'firebase-config.js', 'manifest.webmanifest', 'template.xlsx', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-512.png'];
 const CDN_HOSTS = ['www.gstatic.com', 'cdnjs.cloudflare.com', 'fonts.googleapis.com', 'fonts.gstatic.com'];
 

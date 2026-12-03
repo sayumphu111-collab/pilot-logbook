@@ -171,6 +171,43 @@ export function openingValues(o, aircraft = null) {
 }
 
 
+// F19 ใน S1-S200 จัดกึ่งกลางทั้งแนวนอนและแนวตั้งโดยไม่ทับ style เดิม (ขอบ/สี/แบบตัวอักษร)
+function centeredXf(sourceXf) {
+  const m = /<xf\b([^>]*?)(\/?)>([\s\S]*?)(?:<\/xf>)?$/.exec(sourceXf || '');
+  const attrs = (m?.[1] || '')
+    .replace(/\sapplyAlignment="[^"]*"/g, '')
+    .replace(/\sapplyAlignment='[^']*'/g, '');
+  const inner = (m?.[3] || '')
+    .replace(/<alignment\b[^>]*\/>/g, '')
+    .replace(/<alignment\b[^>]*>[\s\S]*?<\/alignment>/g, '');
+  return `<xf${attrs} applyAlignment="1">${inner}<alignment horizontal="center" vertical="center"/></xf>`;
+}
+async function centerF19(io, sheetPathsList) {
+  const { getText, setText } = io;
+  const stylesPath = 'xl/styles.xml';
+  const styles = await getText(stylesPath);
+  const cellXfs = /<cellXfs\b[^>]*>([\s\S]*?)<\/cellXfs>/.exec(styles);
+  if (!cellXfs) return;
+  const xfs = [...cellXfs[1].matchAll(/<xf\b(?:[^>]*\/>|[^>]*>[\s\S]*?<\/xf>)/g)].map((m) => m[0]);
+  const styleIndex = xfs.length;
+  const firstSheet = sheetPathsList.length ? await getText(sheetPathsList[0]) : '';
+  const f19 = /<c r="F19"((?:\s+[A-Za-z:]+="[^"]*")*)/.exec(firstSheet);
+  const sourceStyleIndex = Number(/\bs="(\d+)"/.exec(f19?.[1] || '')?.[1] ?? 0);
+  const sourceXf = xfs[sourceStyleIndex] || xfs[0] || '';
+  const newStyles = styles
+    .replace(/<cellXfs\b([^>]*)count="\d+"([^>]*)>/, (m, a, b) => `<cellXfs${a}count="${styleIndex + 1}"${b}>`)
+    .replace(/<cellXfs\b([^>]*)count='\d+'([^>]*)>/, (m, a, b) => `<cellXfs${a}count='${styleIndex + 1}'${b}>`)
+    .replace(/<\/cellXfs>/, `${centeredXf(sourceXf)}</cellXfs>`);
+  // ถ้าไม่มี count attribute ให้เพิ่ม count ให้ถูก
+  const fixedStyles = /<cellXfs\b[^>]*count=/.test(newStyles) ? newStyles : newStyles.replace(/<cellXfs\b/, `<cellXfs count="${styleIndex + 1}"`);
+  setText(stylesPath, fixedStyles);
+  for (const path of sheetPathsList) {
+    let x = await getText(path);
+    const cellRe = /<c r="F19"((?:\s+[A-Za-z:]+="[^"]*")*)(\s*\/>|>[\s\S]*?<\/c>)/;
+    const out = x.replace(cellRe, (m, attrs, end) => `<c r="F19"${attrs.replace(/\s+s="\d+"/, '')} s="${styleIndex}"${end}`);
+    setText(path, out);
+  }
+}
 // ---------- ปรับแม่แบบให้ตรงกับรายการแบบอากาศยานของผู้ใช้ ----------
 // แม่แบบมี 8 ช่องแบบอากาศยาน (ชื่อฝังอยู่ในสูตรและหัวคอลัมน์) → เปลี่ยนชื่อ/ชนิดเครื่องยนต์ตามที่ผู้ใช้ตั้ง
 const TPL_NAMES = ['AW139', 'AW149', 'AS550', 'BELL212', 'UH1', 'H269', 'EN48', 'SIM']; // ชื่อในสูตร
@@ -608,11 +645,14 @@ export async function fillWorkbook(io, pages, opening, aircraft = null, flights 
   // Summary ต้องถูก rebuild ทุกครั้ง แม้ใช้ config เริ่มต้น (แม่แบบดั้งเดิมยังให้ SIM เข้า C:H ทุก duty)
   if (paths.Summary) setText(paths.Summary, rebuildSummary(await getText(paths.Summary), effectiveAircraft));
   // ทุกชีตใช้ช่อง Hours เป็นตัวเลขทศนิยม 0–24 ไม่ใช่ dropdown 0.1–5.0
+  const sSheetPaths = [];
   for (let n = 1; n <= MAX_PAGES; n++) {
     const path = paths[`S${n}`];
     if (!path) continue;
+    sSheetPaths.push(path);
     setText(path, addHiddenExportColumns(retargetHoursValidation(retargetSimHoursColumn(await getText(path)))));
   }
+  await centerF19(io, sSheetPaths);
   for (const p of pages) {
     const path = paths[`S${p.n}`];
     if (!path) throw new Error(`ไม่พบชีต S${p.n} ในแม่แบบ`);
