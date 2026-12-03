@@ -4,6 +4,7 @@
 
 ## สรุปแพตช์ล่าสุด
 
+- **ความสูงแถว S1–S200 เท่ากันทุกชีต 25 pt (v42):** วัดด้วย Excel จริงพบว่า `IBM Plex Sans Thai` 14 ต้องใช้ความสูง 25 (Montserrat 14 = 21.5, Calibri 14 = 18.5) และพื้นที่พิมพ์ A4 นอนเหลือ 487 pt; v41 มี 6 ชีต (`S1, S8, S18, S28, S38, S48`) ตั้ง 21.5 โดยไม่มี `customHeight` → Excel ขยายเป็น 25 เอง ส่วนอีก 194 ชีตตรึง 15 + `customHeight=1` → ข้อความไทยและตัวเลขถูกตัด; v42 ตั้งแถว 1–28 ของ `S1`–`S200` เป็น `ht="25" customHeight="1"` ครบ 200 ชีต (5,600 แถว) ให้แสดงเท่ากันทุกโปรแกรม เลือกแนวทาง A (ไม่เน้นพิมพ์) จึงพิมพ์ 2 หน้า/ชีต; ไม่แตะข้อมูล/สูตร/สไตล์/ฟอนต์/alignment; `APP_VERSION`/`CACHE` บั้มป์เป็น v42
 - **ฟอนต์คอลัมน์วันที่ `B4:B21` เป็น IBM Plex Sans Thai (v41):** เปลี่ยน `fontId` ของ 4 style ที่ใช้เฉพาะคอลัมน์ B (`151, 161, 172, 173`) ไปใช้ฟอนต์ IBM Plex Sans Thai 14 สีน้ำเงิน (`fontId=13`) ที่เพิ่มไว้ใน v40; คงขนาด/สี/รูปแบบวันที่/ขอบ/พื้น/alignment เดิม; ไม่กระทบ `C` (Type), `H` (Duty), `B3` และ `B22`; `APP_VERSION`/`CACHE` บั้มป์เป็น v41
 - **ฟอนต์ไทยใน Excel: IBM Plex Sans Thai เฉพาะคอลัมน์ที่อาจมีข้อความไทย (v40):** เพิ่มฟอนต์ `IBM Plex Sans Thai` 3 น้ำหนัก/สี (14 ดำ, 14 น้ำเงิน, 12 น้ำเงิน) โดยไม่แก้ฟอนต์เดิม; เปลี่ยนเฉพาะ `Summary!B22`, `BP1:BP28` ทุกชีต S1–S200, `G4:G21` (แยก style ใหม่จาก C ไม่กระทบ Type), และ `E4:F21` (ต้นทาง/ปลายทาง) — คง Montserrat ใน `C` (Type), `H` (Duty), หัวตาราง และตัวเลข; ไม่แตะข้อมูล/สูตร/merge/validation/alignment; `APP_VERSION`/`CACHE` บั้มป์เป็น v40
 - **คืน `sheetViews` ของ Summary เป็นค่าเริ่มต้น (v39):** กลับไปใช้ `<sheetView tabSelected="1" workbookViewId="0"/>` ไม่กำหนด `topLeftCell`/`zoomScale`/`selection` เอง เพื่อให้เปิดชีต Summary ที่มุมซ้ายบน (A1) และ zoom ปกติ; คง width `K:N` และความสูงแถว 22 ตาม v38; `APP_VERSION`/`CACHE` บั้มป์เป็น v39
@@ -54,9 +55,9 @@
 
 คำสั่ง: `node --test tests/*.test.mjs`
 
-ผลล่าสุด: **71 tests passed, 0 failed**
+ผลล่าสุด: **75 tests passed, 0 failed**
 
-ตรวจเพิ่มเติม: hash ของ `firebase-config.js` ยังเป็น `41608F2DCC48C2A49A990C96225B656693AD551FD30CADCD07C6829B916AA131`; ตรวจ `template.xlsx` ว่า entry path เป็น `/`, มี `xl/workbook.xml` และ 201 ชีต (`Summary` + `S1`–`S200`); ตรวจสีแถว 11/13 ใน `Summary` ตรงกันและ `rebuildSummary()` ไม่เขียนทับสี
+ตรวจเพิ่มเติม (v42): hash ของ `firebase-config.js` ยังเป็น `41608F2DCC48C2A49A990C96225B656693AD551FD30CADCD07C6829B916AA131`; `template.xlsx` entry path เป็น `/`, มี `xl/workbook.xml`, 201 ชีต (`Summary` + `S1`–`S200`) และแถว 1–28 ของทุกชีต S เป็น `ht="25" customHeight="1"` (5,600 แถว) ตรงกันหมด; Excel COM เปิด `template.xlsx` และไฟล์ส่งออกได้ (201/203 ชีต), ความสูงแถวที่วัดได้ 25 ทุกชีตที่สุ่มตรวจ, formula error 0, `Summary!B22` ยาว 138 ตัวอักษร, `Q20=3844.3`; ZIP 34 entries, ไม่มี entry ที่ใช้ `\`
 
 ## สิ่งที่ยังค้าง
 
