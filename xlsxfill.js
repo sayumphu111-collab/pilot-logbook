@@ -201,7 +201,25 @@ async function centerS1S200(io, sheetPathsList) {
   const xfs = [...cellXfs[1].matchAll(/<xf\b(?:[^>]*\/>|[^>]*>[\s\S]*?<\/xf>)/g)].map((m) => m[0]);
   const baseIndex = xfs.length;
   const centeredCache = new Map();
+  const verticalCache = new Map();
   const newXfs = [];
+  const verticalCenteredXf = (sourceXf) => {
+    const m = /<xf\b([^>]*?)(\/?)>([\s\S]*?)(?:<\/xf>)?$/.exec(sourceXf || '');
+    const attrs = (m?.[1] || '').replace(/\sapplyAlignment="[^"]*"/g, '').replace(/\sapplyAlignment='[^']*'/g, '');
+    let inner = m?.[3] || '';
+    const alignment = /<alignment\b([^>]*)\/>|<alignment\b([^>]*)>[\s\S]*?<\/alignment>/.exec(inner);
+    const alignmentAttrs = (alignment?.[1] || alignment?.[2] || '').replace(/\svertical="[^"]*"/g, '').replace(/\svertical='[^']*'/g, '');
+    inner = inner.replace(/<alignment\b[^>]*\/>/g, '').replace(/<alignment\b[^>]*>[\s\S]*?<\/alignment>/g, '').trim();
+    return `<xf${attrs} applyAlignment="1"><alignment${alignmentAttrs} vertical="center"/>${inner}</xf>`;
+  };
+  const verticalStyleFor = (sourceIndex) => {
+    if (xfs[sourceIndex]?.includes('vertical="center"')) return sourceIndex;
+    if (verticalCache.has(sourceIndex)) return verticalCache.get(sourceIndex);
+    const index = baseIndex + newXfs.length;
+    newXfs.push(verticalCenteredXf(xfs[sourceIndex] || xfs[0] || ''));
+    verticalCache.set(sourceIndex, index);
+    return index;
+  };
   const styleFor = (sourceIndex) => {
     if (xfs[sourceIndex]?.includes('horizontal="center"') && xfs[sourceIndex]?.includes('vertical="center"')) return sourceIndex;
     if (centeredCache.has(sourceIndex)) return centeredCache.get(sourceIndex);
@@ -217,7 +235,8 @@ async function centerS1S200(io, sheetPathsList) {
     const withoutDeleted = xml.replace(CELL_RE, (cell) => DELETE_IN_S.has(cellRef(cell)) ? '' : cell);
     const out = withoutDeleted.replace(CELL_RE, (cell) => {
       const ref = cellRef(cell);
-      if (!ref || CENTER_EXCEPT.has(ref)) return cell;
+      if (!ref) return cell;
+      if (CENTER_EXCEPT.has(ref)) return withStyle(cell, verticalStyleFor(cellStyle(cell)));
       return withStyle(cell, styleFor(cellStyle(cell)));
     });
     return { path, out };
