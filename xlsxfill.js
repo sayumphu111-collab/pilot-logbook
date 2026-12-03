@@ -171,7 +171,11 @@ export function openingValues(o, aircraft = null) {
 }
 
 
-// F19 ใน S1-S200 จัดกึ่งกลางทั้งแนวนอนและแนวตั้งโดยไม่ทับ style เดิม (ขอบ/สี/แบบตัวอักษร)
+// S1-S200: จัดกึ่งกลางข้อมูลทั้งหมดทั้งแนวนอนและแนวตั้ง ยกเว้น BP4-BP21 (หมายเหตุ)
+// คง style เดิมต่อ cell (ขอบ/สี/รูปแบบตัวเลข/แบบตัวอักษร) แล้วเพิ่มเฉพาะ alignment โดยไม่ทับ
+const CELL_RE = /<c\b[^>]*\/>|<c\b[^>]*>[\s\S]*?<\/c>/g;
+const DELETE_IN_S = new Set(['B26', 'C26', 'C27', 'C28']);
+const CENTER_EXCEPT = new Set(Array.from({ length: 18 }, (_, i) => `BP${i + 4}`)); // BP4-BP21 หมายเหตุไม่จัดกึ่งกลาง
 function centeredXf(sourceXf) {
   const m = /<xf\b([^>]*?)(\/?)>([\s\S]*?)(?:<\/xf>)?$/.exec(sourceXf || '');
   const attrs = (m?.[1] || '')
@@ -182,31 +186,49 @@ function centeredXf(sourceXf) {
     .replace(/<alignment\b[^>]*>[\s\S]*?<\/alignment>/g, '');
   return `<xf${attrs} applyAlignment="1">${inner}<alignment horizontal="center" vertical="center"/></xf>`;
 }
-async function centerF19(io, sheetPathsList) {
+function cellRef(cell) { return /\br="([A-Z]+\d+)"/.exec(cell)?.[1] || ''; }
+function cellStyle(cell) { return Number(/\bs="(\d+)"/.exec(cell)?.[1] ?? 0); }
+function withStyle(cell, styleIndex) {
+  if (/\bs=("[^"]*"|'[^']*')/.test(cell)) return cell.replace(/\bs=("[^"]*"|'[^']*')/, `s="${styleIndex}"`);
+  return cell.replace(/<c\b/, `<c s="${styleIndex}"`);
+}
+async function centerS1S200(io, sheetPathsList) {
   const { getText, setText } = io;
   const stylesPath = 'xl/styles.xml';
   const styles = await getText(stylesPath);
   const cellXfs = /<cellXfs\b[^>]*>([\s\S]*?)<\/cellXfs>/.exec(styles);
   if (!cellXfs) return;
   const xfs = [...cellXfs[1].matchAll(/<xf\b(?:[^>]*\/>|[^>]*>[\s\S]*?<\/xf>)/g)].map((m) => m[0]);
-  const styleIndex = xfs.length;
-  const firstSheet = sheetPathsList.length ? await getText(sheetPathsList[0]) : '';
-  const f19 = /<c r="F19"((?:\s+[A-Za-z:]+="[^"]*")*)/.exec(firstSheet);
-  const sourceStyleIndex = Number(/\bs="(\d+)"/.exec(f19?.[1] || '')?.[1] ?? 0);
-  const sourceXf = xfs[sourceStyleIndex] || xfs[0] || '';
+  const baseIndex = xfs.length;
+  const centeredCache = new Map();
+  const newXfs = [];
+  const styleFor = (sourceIndex) => {
+    if (xfs[sourceIndex]?.includes('horizontal="center"') && xfs[sourceIndex]?.includes('vertical="center"')) return sourceIndex;
+    if (centeredCache.has(sourceIndex)) return centeredCache.get(sourceIndex);
+    const index = baseIndex + newXfs.length;
+    newXfs.push(centeredXf(xfs[sourceIndex] || xfs[0] || ''));
+    centeredCache.set(sourceIndex, index);
+    return index;
+  };
+  // อ่าน sheet ทั้งหมดก่อน แล้วเขียน styles ทีหลัง เพื่อไม่ให้ index เพี้ยนระหว่าง process
+  const sheets = [];
+  for (const path of sheetPathsList) sheets.push({ path, xml: await getText(path) });
+  const updatedSheets = sheets.map(({ path, xml }) => {
+    const withoutDeleted = xml.replace(CELL_RE, (cell) => DELETE_IN_S.has(cellRef(cell)) ? '' : cell);
+    const out = withoutDeleted.replace(CELL_RE, (cell) => {
+      const ref = cellRef(cell);
+      if (!ref || CENTER_EXCEPT.has(ref)) return cell;
+      return withStyle(cell, styleFor(cellStyle(cell)));
+    });
+    return { path, out };
+  });
   const newStyles = styles
-    .replace(/<cellXfs\b([^>]*)count="\d+"([^>]*)>/, (m, a, b) => `<cellXfs${a}count="${styleIndex + 1}"${b}>`)
-    .replace(/<cellXfs\b([^>]*)count='\d+'([^>]*)>/, (m, a, b) => `<cellXfs${a}count='${styleIndex + 1}'${b}>`)
-    .replace(/<\/cellXfs>/, `${centeredXf(sourceXf)}</cellXfs>`);
-  // ถ้าไม่มี count attribute ให้เพิ่ม count ให้ถูก
-  const fixedStyles = /<cellXfs\b[^>]*count=/.test(newStyles) ? newStyles : newStyles.replace(/<cellXfs\b/, `<cellXfs count="${styleIndex + 1}"`);
+    .replace(/<cellXfs\b([^>]*)count="\d+"([^>]*)>/, (m, a, b) => `<cellXfs${a}count="${baseIndex + newXfs.length}"${b}>`)
+    .replace(/<cellXfs\b([^>]*)count='\d+'([^>]*)>/, (m, a, b) => `<cellXfs${a}count='${baseIndex + newXfs.length}'${b}>`)
+    .replace(/<\/cellXfs>/, `${newXfs.join('')}</cellXfs>`);
+  const fixedStyles = /<cellXfs\b[^>]*count=/.test(newStyles) ? newStyles : newStyles.replace(/<cellXfs\b/, `<cellXfs count="${baseIndex + newXfs.length}"`);
   setText(stylesPath, fixedStyles);
-  for (const path of sheetPathsList) {
-    let x = await getText(path);
-    const cellRe = /<c r="F19"((?:\s+[A-Za-z:]+="[^"]*")*)(\s*\/>|>[\s\S]*?<\/c>)/;
-    const out = x.replace(cellRe, (m, attrs, end) => `<c r="F19"${attrs.replace(/\s+s="\d+"/, '')} s="${styleIndex}"${end}`);
-    setText(path, out);
-  }
+  for (const { path, out } of updatedSheets) setText(path, out);
 }
 // ---------- ปรับแม่แบบให้ตรงกับรายการแบบอากาศยานของผู้ใช้ ----------
 // แม่แบบมี 8 ช่องแบบอากาศยาน (ชื่อฝังอยู่ในสูตรและหัวคอลัมน์) → เปลี่ยนชื่อ/ชนิดเครื่องยนต์ตามที่ผู้ใช้ตั้ง
@@ -652,7 +674,6 @@ export async function fillWorkbook(io, pages, opening, aircraft = null, flights 
     sSheetPaths.push(path);
     setText(path, addHiddenExportColumns(retargetHoursValidation(retargetSimHoursColumn(await getText(path)))));
   }
-  await centerF19(io, sSheetPaths);
   for (const p of pages) {
     const path = paths[`S${p.n}`];
     if (!path) throw new Error(`ไม่พบชีต S${p.n} ในแม่แบบ`);
@@ -660,10 +681,11 @@ export async function fillWorkbook(io, pages, opening, aircraft = null, flights 
     if (p.n === 1 && opening) values = { ...values, ...openingValues(opening, effectiveAircraft) };
     setText(path, fillSheetXml(await getText(path), values));
   }
-  if (aircraft) await addDynamicSheets(io, aircraft, opening, flights);
   // ยอดยกมาต้องใส่แม้ยังไม่มีเที่ยวบิน
   if (!pages.length && opening) {
     const path = paths.S1;
     setText(path, fillSheetXml(await getText(path), openingValues(opening, effectiveAircraft)));
   }
+  await centerS1S200(io, sSheetPaths);
+  if (aircraft) await addDynamicSheets(io, aircraft, opening, flights);
 }
