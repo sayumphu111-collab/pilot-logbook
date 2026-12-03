@@ -91,7 +91,7 @@ const LS = {
 
 const SHORT = { xc: 'XC', nightUn: 'Night', nvg: 'NVG', ifr: 'IFR', imc: 'IMC' };
 // เลขเวอร์ชันที่โชว์ในหน้าตั้งค่า (อัปเดตพร้อม CACHE ใน sw.js ทุกครั้งที่แพ็กใหม่)
-const APP_VERSION = '2.1.1-dev-v31';
+const APP_VERSION = '2.1.1-dev-v32';
 
 // ชิปแทน dropdown (แตะง่ายบนมือถือ/ไอแพด) — ยังเก็บค่าใน <select> ที่ซ่อนไว้
 function renderChips(boxSel, selSel, values, extra = null) {
@@ -598,9 +598,26 @@ function renderSummary() {
     const d = new Date();
     d.setDate(d.getDate() - days);
     const iso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-    return L.sumFlights(state.flights.filter((f) => f.date > iso && f.date <= today)).hours;
+    const list = state.flights.filter((f) => f.date > iso && f.date <= today);
+    const total = L.sumFlights(list);
+    // แยกแบบอากาศยานตาม "ชั่วโมงบินจริง" เพื่อให้ผลรวมย่อยเท่ากับยอดรวม; SIM นอก SP ไม่นับ
+    const byType = {};
+    for (const f of list) {
+      const one = L.sumFlights([f]);
+      if (!(one.hours > 0)) continue;
+      const key = Object.keys(one.byType)[0];
+      if (!key) continue;
+      byType[key] = Math.round(((byType[key] || 0) + one.hours) * 10) / 10;
+    }
+    return { hours: total.hours, byType };
   };
   const stat = (label, v) => `<div class="stat"><b>${L.fmt(v)}</b><span>${label}</span></div>`;
+  const recentStat = (label, days) => {
+    const r = since(days);
+    const breakdown = Object.entries(r.byType).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+      .map(([k, v]) => `${esc(nameOf(k))} ${L.fmt(v)}`).join(' · ');
+    return `<div class="stat recent-stat"><b>${L.fmt(r.hours)}</b><span>${label}</span><small class="recent-types">${breakdown || 'ไม่มีเที่ยวบิน'}</small></div>`;
+  };
 
   const maxH = Math.max(1, ...barKeys.map((k) => barVal(k)));
   const bars = barKeys.map((k) => `<div class="bar-row" data-type="${esc(nameOf(k))}" style="--t:${typeColor(nameOf(k))}"><span>${esc(nameOf(k))}</span><div class="bar"><i style="width:${((barVal(k) / maxH) * 100).toFixed(1)}%"></i></div><b>${L.fmt(barVal(k))}</b></div>`).join('');
@@ -620,9 +637,9 @@ function renderSummary() {
       ${stat('IFR Training', t.ifr)}${stat('IMC', t.imc)}
     </div></section>
     ${t.note ? `<section class="card opening-note"><h2>หมายเหตุยอดยกมา</h2><p class="muted small">${esc(t.note)}</p></section>` : ''}
-    <section class="card"><h2>ชั่วโมงบินล่าสุด</h2><div class="stats" style="grid-template-columns:repeat(3,1fr)">
-      ${stat('30 วัน', since(30))}${stat('90 วัน', since(90))}${stat('365 วัน', since(365))}
-    </div><p class="muted small" style="margin-bottom:0">นับเฉพาะเที่ยวบินที่บันทึกในแอป (ไม่รวมยอดยกมา)</p></section>`;
+    <section class="card"><h2>ชั่วโมงบินล่าสุด</h2><div class="stats recent-stats" style="grid-template-columns:repeat(3,1fr)">
+      ${recentStat('30 วัน', 30)}${recentStat('90 วัน', 90)}${recentStat('365 วัน', 365)}
+    </div><p class="muted small" style="margin-bottom:0">นับเฉพาะเที่ยวบินที่บันทึกในแอป (ไม่รวมยอดยกมา); ยอดย่อยแยกแบบอากาศยาน ผลรวมย่อยเท่ากับยอดรวม</p></section>`;
 }
 
 // ---------------------------------------------------------------- ตั้งค่า
