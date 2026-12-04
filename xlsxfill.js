@@ -171,12 +171,21 @@ export function openingValues(o, aircraft = null) {
 }
 
 
-// S1-S200: จัดกึ่งกลางข้อมูลทั้งหมดทั้งแนวนอนและแนวตั้ง ยกเว้น BP4-BP21 (หมายเหตุ)
+// S1-S200: จัดกึ่งกลางแนวนอนทุก cell; แนวตั้งเฉพาะแถว 1–2 และ 29–34 (ยกเว้น BP4-BP21 ที่คงแนวนอนเดิม)
 // คง style เดิมต่อ cell (ขอบ/สี/รูปแบบตัวเลข/แบบตัวอักษร) แล้วเพิ่มเฉพาะ alignment โดยไม่ทับ
 const CELL_RE = /<c\b[^>]*\/>|<c\b[^>]*>[\s\S]*?<\/c>/g;
 const DELETE_IN_S = new Set(['B26', 'C26', 'C27', 'C28']);
 const CENTER_EXCEPT = new Set(Array.from({ length: 18 }, (_, i) => `BP${i + 4}`)); // BP4-BP21 หมายเหตุไม่จัดกึ่งกลาง
-function centeredXf(sourceXf) {
+// v44 (ยึด Book2): แถว 3–28 ของ S1–S200 ไม่จัดกึ่งกลางแนวตั้ง (ชิดล่างตามค่าเริ่มต้น)
+// แถว 1–2 และ 29–34 ยังคงกึ่งกลางทั้งแนวนอนและแนวตั้ง
+const NO_VERTICAL_FROM = 3;
+const NO_VERTICAL_TO = 28;
+const rowOf = (ref) => Number(/\d+/.exec(ref)?.[0] ?? 0);
+const wantsVertical = (ref) => {
+  const r = rowOf(ref);
+  return r < NO_VERTICAL_FROM || r > NO_VERTICAL_TO;
+};
+function centeredXf(sourceXf, vertical) {
   const m = /<xf\b([^>]*?)(\/?)>([\s\S]*?)(?:<\/xf>)?$/.exec(sourceXf || '');
   const attrs = (m?.[1] || '')
     .replace(/\sapplyAlignment="[^"]*"/g, '')
@@ -184,7 +193,25 @@ function centeredXf(sourceXf) {
   const inner = (m?.[3] || '')
     .replace(/<alignment\b[^>]*\/>/g, '')
     .replace(/<alignment\b[^>]*>[\s\S]*?<\/alignment>/g, '');
-  return `<xf${attrs} applyAlignment="1">${inner}<alignment horizontal="center" vertical="center"/></xf>`;
+  const align = vertical
+    ? '<alignment horizontal="center" vertical="center"/>'
+    : '<alignment horizontal="center"/>';
+  return `<xf${attrs} applyAlignment="1">${inner}${align}</xf>`;
+}
+// คงแนวนอนเดิม (เช่น BP = left) แล้วเพิ่ม/ตัดแนวตั้งตามแถว
+function preservedAlignmentXf(sourceXf, vertical) {
+  const m = /<xf\b([^>]*?)(\/?)>([\s\S]*?)(?:<\/xf>)?$/.exec(sourceXf || '');
+  const attrs = (m?.[1] || '')
+    .replace(/\sapplyAlignment="[^"]*"/g, '')
+    .replace(/\sapplyAlignment='[^']*'/g, '');
+  let inner = m?.[3] || '';
+  const alignment = /<alignment\b([^>]*)\/>|<alignment\b([^>]*)>[\s\S]*?<\/alignment>/.exec(inner);
+  const alignmentAttrs = (alignment?.[1] || alignment?.[2] || '')
+    .replace(/\svertical="[^"]*"/g, '')
+    .replace(/\svertical='[^']*'/g, '');
+  inner = inner.replace(/<alignment\b[^>]*\/>/g, '').replace(/<alignment\b[^>]*>[\s\S]*?<\/alignment>/g, '').trim();
+  const v = vertical ? ' vertical="center"' : '';
+  return `<xf${attrs} applyAlignment="1"><alignment${alignmentAttrs}${v}/>${inner}</xf>`;
 }
 function cellRef(cell) { return /\br="([A-Z]+\d+)"/.exec(cell)?.[1] || ''; }
 function cellStyle(cell) { return Number(/\bs="(\d+)"/.exec(cell)?.[1] ?? 0); }
@@ -200,33 +227,28 @@ async function centerS1S200(io, sheetPathsList) {
   if (!cellXfs) return;
   const xfs = [...cellXfs[1].matchAll(/<xf\b(?:[^>]*\/>|[^>]*>[\s\S]*?<\/xf>)/g)].map((m) => m[0]);
   const baseIndex = xfs.length;
-  const centeredCache = new Map();
-  const verticalCache = new Map();
   const newXfs = [];
-  const verticalCenteredXf = (sourceXf) => {
-    const m = /<xf\b([^>]*?)(\/?)>([\s\S]*?)(?:<\/xf>)?$/.exec(sourceXf || '');
-    const attrs = (m?.[1] || '').replace(/\sapplyAlignment="[^"]*"/g, '').replace(/\sapplyAlignment='[^']*'/g, '');
-    let inner = m?.[3] || '';
-    const alignment = /<alignment\b([^>]*)\/>|<alignment\b([^>]*)>[\s\S]*?<\/alignment>/.exec(inner);
-    const alignmentAttrs = (alignment?.[1] || alignment?.[2] || '').replace(/\svertical="[^"]*"/g, '').replace(/\svertical='[^']*'/g, '');
-    inner = inner.replace(/<alignment\b[^>]*\/>/g, '').replace(/<alignment\b[^>]*>[\s\S]*?<\/alignment>/g, '').trim();
-    return `<xf${attrs} applyAlignment="1"><alignment${alignmentAttrs} vertical="center"/>${inner}</xf>`;
-  };
-  const verticalStyleFor = (sourceIndex) => {
-    if (xfs[sourceIndex]?.includes('vertical="center"')) return sourceIndex;
-    if (verticalCache.has(sourceIndex)) return verticalCache.get(sourceIndex);
+  const styleCache = new Map();
+  const preservedCache = new Map();
+  const addStyle = (cache, key, build) => {
+    if (cache.has(key)) return cache.get(key);
     const index = baseIndex + newXfs.length;
-    newXfs.push(verticalCenteredXf(xfs[sourceIndex] || xfs[0] || ''));
-    verticalCache.set(sourceIndex, index);
+    newXfs.push(build());
+    cache.set(key, index);
     return index;
   };
-  const styleFor = (sourceIndex) => {
-    if (xfs[sourceIndex]?.includes('horizontal="center"') && xfs[sourceIndex]?.includes('vertical="center"')) return sourceIndex;
-    if (centeredCache.has(sourceIndex)) return centeredCache.get(sourceIndex);
-    const index = baseIndex + newXfs.length;
-    newXfs.push(centeredXf(xfs[sourceIndex] || xfs[0] || ''));
-    centeredCache.set(sourceIndex, index);
-    return index;
+  const styleFor = (sourceIndex, vertical) => {
+    const xf = xfs[sourceIndex] || xfs[0] || '';
+    const hasH = xf.includes('horizontal="center"');
+    const hasV = xf.includes('vertical="center"');
+    if (hasH && (vertical ? hasV : !hasV)) return sourceIndex;
+    return addStyle(styleCache, `${sourceIndex}|${vertical ? 1 : 0}`, () => centeredXf(xf, vertical));
+  };
+  const preservedStyleFor = (sourceIndex, vertical) => {
+    const xf = xfs[sourceIndex] || xfs[0] || '';
+    const hasV = xf.includes('vertical="center"');
+    if (vertical ? hasV : !hasV) return sourceIndex;
+    return addStyle(preservedCache, `${sourceIndex}|${vertical ? 1 : 0}`, () => preservedAlignmentXf(xf, vertical));
   };
   // อ่าน sheet ทั้งหมดก่อน แล้วเขียน styles ทีหลัง เพื่อไม่ให้ index เพี้ยนระหว่าง process
   const sheets = [];
@@ -236,8 +258,9 @@ async function centerS1S200(io, sheetPathsList) {
     const out = withoutDeleted.replace(CELL_RE, (cell) => {
       const ref = cellRef(cell);
       if (!ref) return cell;
-      if (CENTER_EXCEPT.has(ref)) return withStyle(cell, verticalStyleFor(cellStyle(cell)));
-      return withStyle(cell, styleFor(cellStyle(cell)));
+      const vertical = wantsVertical(ref);
+      if (CENTER_EXCEPT.has(ref)) return withStyle(cell, preservedStyleFor(cellStyle(cell), vertical));
+      return withStyle(cell, styleFor(cellStyle(cell), vertical));
     });
     return { path, out };
   });
