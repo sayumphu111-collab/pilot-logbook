@@ -91,7 +91,7 @@ const LS = {
 
 const SHORT = { xc: 'XC', nightUn: 'Night', nvg: 'NVG', ifr: 'IFR', imc: 'IMC' };
 // เลขเวอร์ชันที่โชว์ในหน้าตั้งค่า (อัปเดตพร้อม CACHE ใน sw.js ทุกครั้งที่แพ็กใหม่)
-const APP_VERSION = '2.1.1-dev-v46';
+const APP_VERSION = '2.1.1-dev-v47';
 
 // ชิปแทน dropdown (แตะง่ายบนมือถือ/ไอแพด) — ยังเก็บค่าใน <select> ที่ซ่อนไว้
 function renderChips(boxSel, selSel, values, extra = null) {
@@ -813,12 +813,14 @@ function openOpeningDialog() {
 
     <div class="sect">การนับชั่วโมง SIM</div>
     <div class="sim-chip-group" id="sim-chip-group-opening">
-      <label class="sim-chip selected" data-sim="single">นับเป็น Single engine</label>
-      <label class="sim-chip" data-sim="multi">นับเป็น Multi engine</label>
-      <label class="sim-chip" data-sim="none">ไม่นับ</label>
+      ${(() => {
+        const cur = (typeof L.normalizeSimCount === 'function' ? L.normalizeSimCount(o.simCount) : (o.simCount || '')) || 'single';
+        const opts = [['single', 'นับเป็น Single engine'], ['multi', 'นับเป็น Multi engine'], ['none', 'ไม่นับ']];
+        return opts.map(([v, label]) => `<label class="sim-chip${cur === v ? ' selected' : ''}" data-sim="${v}">${label}</label>`).join('');
+      })()}
     </div>
-    <input type="hidden" id="f-sim-count-opening" name="simCount" value="single">
-    <input type="text" id="f-sim-note-opening" class="sim-note-field" maxlength="500" placeholder="หมายเหตุชั่วโมง SIM">
+    <input type="hidden" id="f-sim-count-opening" name="simCount" value="${esc((typeof L.normalizeSimCount === 'function' ? L.normalizeSimCount(o.simCount) : (o.simCount || '')) || 'single')}">
+    <input type="text" id="f-sim-note-opening" class="sim-note-field" maxlength="500" placeholder="หมายเหตุชั่วโมง SIM" value="${esc(o.simNote || '')}">
 
     <label class="field">หมายเหตุยอดยกมา <small class="muted">(แสดงที่หน้าสรุปในแอป ไม่เปลี่ยนยอดตัวเลข ไม่ได้ส่งออก Excel)</small>
       <input id="opening-note" type="text" maxlength="500" value="${esc(o.note || '')}" placeholder="เช่น ยอด Single engine รวมชั่วโมง SIM ตอนเรียนศิษย์การบินแล้ว">

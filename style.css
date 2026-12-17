@@ -134,6 +134,15 @@ input[type="date"] { min-width: 0; -webkit-appearance: none; appearance: none; }
 .sim-note-field { display: block; margin-top: 12px; font-size: .86rem; font-weight: 500; color: var(--muted); }
 .sim-note-field input { background: var(--surface); }
 .sim-hint { margin: 8px 0 0; }
+/* หน้าแก้ไขยอดยกมา (dialog) ใช้ชิป SIM แบบ label */
+.sim-chip-group { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 10px; }
+.sim-chip {
+  min-height: 44px; padding: 0 14px; border-radius: 999px; cursor: pointer; touch-action: manipulation;
+  font-weight: 600; font-size: .9rem; color: var(--ink); background: var(--surface);
+  border: 1.5px solid var(--line); display: inline-flex; align-items: center; user-select: none;
+}
+.sim-chip.selected { background: var(--primary); color: var(--on-primary); border-color: var(--primary); }
+input.sim-note-field { margin-top: 4px; background: var(--surface); }
 input[type="hidden"] { display: none; }
 
 .conds { display: flex; flex-wrap: wrap; gap: 8px; }
