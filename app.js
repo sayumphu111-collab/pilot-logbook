@@ -5,7 +5,7 @@ import { fillWorkbook, MAX_PAGES } from './xlsxfill.js';
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
-const state = { keep: {}, flights: [], rawFlights: [], unreadableFlights: [], quarantine: [], opening: null, rawOpening: null, config: null, pageBreaks: [], user: undefined, status: '', editing: null, view: 'add', synced: false, welcome: false, wstep: 0, welcomeChecked: false, recheckWelcome: false };
+const state = { keep: {}, flights: [], rawFlights: [], unreadableFlights: [], quarantine: [], opening: null, rawOpening: null, config: null, pageBreaks: [], user: undefined, status: '', editing: null, view: 'add', synced: false, welcome: false, wstep: 0, welcomeChecked: false, recheckWelcome: false, simMigrationChecked: false };
 let backend = null;
 let toastTimer = 0;
 let pageBreakEditing = null;
@@ -30,7 +30,7 @@ const sortedFlights = () => L.sortFlights(state.flights);
 const totalsNow = () => L.addTotals(state.opening, L.sumFlights(state.flights));
 // config เดิมไม่มี pageBreaks → ใช้ state เป็นแหล่งความจริงและส่งไปกับทุกครั้งที่เซฟ config
 const saveConfig = () => {
-  try { write(backend.saveConfig({ version: 2, v: 2, aircraft: L.getAircraft(), pageBreaks: state.pageBreaks })); }
+  try { write(backend.saveConfig({ version: 2, v: 2, aircraft: L.getAircraft(), pageBreaks: state.pageBreaks, simCountMigration: Number(state.config?.simCountMigration) === 1 ? 1 : 0 })); }
   catch (e) { console.error('saveConfig:', e); } // ไม่ให้ synchronous throw จาก Firebase (ยังไม่ล็อกอิน) หยุดการทำงานของ UI
 };
 
@@ -91,7 +91,7 @@ const LS = {
 
 const SHORT = { xc: 'XC', nightUn: 'Night', nvg: 'NVG', ifr: 'IFR', imc: 'IMC' };
 // เลขเวอร์ชันที่โชว์ในหน้าตั้งค่า (อัปเดตพร้อม CACHE ใน sw.js ทุกครั้งที่แพ็กใหม่)
-const APP_VERSION = '2.1.1-dev-v45';
+const APP_VERSION = '2.1.1-dev-v46';
 
 // ชิปแทน dropdown (แตะง่ายบนมือถือ/ไอแพด) — ยังเก็บค่าใน <select> ที่ซ่อนไว้
 function renderChips(boxSel, selSel, values, extra = null) {
@@ -193,6 +193,33 @@ function syncChips() {
   }
 }
 
+// ---------- SIM v46: เลือกการนับชั่วโมงจริงต่อเที่ยว (ไม่นับ / Single engine / Multi engine) ----------
+const SIM_COUNT_LABEL = { none: 'ไม่นับเป็นชั่วโมงจริง', single: 'นับเป็น Single engine', multi: 'นับเป็น Multi engine' };
+const SIM_COUNT_SHORT = { none: 'SIM: ไม่นับ', single: 'SIM: Single', multi: 'SIM: Multi' };
+const SIM_COUNT_NOTE = { single: 'นับเป็น Single engine', multi: 'นับเป็น Multi engine', none: 'ไม่นับเป็นชั่วโมงจริง' };
+function simModeInfo(f) {
+  const c = L.simCountOf(f);
+  if (c) return { key: c, label: SIM_COUNT_LABEL[c], short: SIM_COUNT_SHORT[c] };
+  // ยังไม่ระบุการนับ (ข้อมูลเดิมก่อน Migration) → กติกาเดิม: เฉพาะ SP นับเป็นชั่วโมงจริง แต่ยังไม่แยก Single/Multi
+  if (String(f?.duty || '').trim().toUpperCase() === 'SP') return { key: 'legacy', label: 'นับจริงตามกติกาเดิม (SP)', short: 'SIM: SP เดิม' };
+  return { key: 'legacy-none', label: 'ไม่นับตามกติกาเดิม', short: 'SIM: ไม่นับ (เดิม)' };
+}
+function isSimFormType(typeName) {
+  const a = L.aircraftByName(typeName);
+  if (a) return a.kind === 'sim';
+  const old = state.editing ? state.flights.find((x) => x.id === state.editing) : null;
+  if (old && flightTypeName(old) === typeName) return L.isSimFlight(old);
+  return /(SIM|FFS|FTD|FNPT)/i.test(typeName || '');
+}
+function syncSimBox() {
+  const box = $('#sim-box');
+  if (!box) return;
+  const sim = isSimFormType($('#f-type')?.value || '');
+  box.hidden = !sim;
+  const val = sim ? ($('#f-sim-count').value || '') : '';
+  $('#chips-sim').querySelectorAll('.sim-chip').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.sim === val)));
+}
+
 // สภาพการบิน: ชิปเปิด/ปิด + ช่องตัวเลข (ค่าเริ่มต้น = เท่าชั่วโมงบิน และตามไปเมื่อแก้ชั่วโมงบิน)
 const condEl = (key) => document.querySelector(`.cond[data-key="${key}"]`);
 
@@ -225,6 +252,12 @@ function initForm() {
   renderDutyChips();
   wireChips('#chips-type', '#f-type');
   wireChips('#chips-duty', '#f-duty');
+  $('#chips-sim').addEventListener('click', (e) => {
+    const b = e.target.closest('.sim-chip');
+    if (!b) return;
+    $('#f-sim-count').value = b.dataset.sim || '';
+    syncSimBox();
+  });
   $('#chips-mission').addEventListener('click', (e) => {
     const b = e.target.closest('.chip');
     if (!b) return;
@@ -251,7 +284,11 @@ function initForm() {
   $('#f-type').addEventListener('change', () => {
     const nums = LS.get('lb.nums', {});
     $('#f-number').value = nums[$('#f-type').value] || '';
+    // เปลี่ยนแบบอากาศยาน = เริ่มเลือกการนับ SIM ใหม่ (ต้องเลือกทุกครั้งสำหรับเที่ยวใหม่)
+    $('#f-sim-count').value = '';
+    $('#f-sim-note').value = '';
     renderDutyChips(); // SOLO แสดงเฉพาะ H269 / EN48
+    syncSimBox();
   });
   $('#conds').addEventListener('click', (e) => {
     const chip = e.target.closest('.cond-chip');
@@ -288,6 +325,9 @@ function resetForm(keep = {}) {
   renderMissionChips();
   $('#f-hours').value = '';
   $('#f-note').value = '';
+  $('#f-sim-count').value = '';
+  $('#f-sim-note').value = '';
+  syncSimBox();
   for (const c of L.CONDS) setCond(c.key, null);
   syncChips();
 }
@@ -309,6 +349,10 @@ function readForm() {
     hours,
     note: $('#f-note').value.trim(),
   };
+  if (isSimFormType(selectedType)) {
+    f.simCount = L.normalizeSimCount($('#f-sim-count').value) || '';
+    f.simNote = $('#f-sim-note').value.trim();
+  }
   for (const c of L.CONDS) f[c.key] = readCond(c.key, hours);
   return f;
 }
@@ -320,6 +364,7 @@ function validate(f) {
   if (!(f.hours > 0)) return 'ใส่ชั่วโมงบิน (มากกว่า 0)';
   if (f.hours > 24) return 'ชั่วโมงบินเกิน 24 ชม. ตรวจสอบอีกครั้ง';
   if (!L.isValidHourIncrement(f.hours, { max: 24 })) return 'ชั่วโมงบินต้องเพิ่มครั้งละ 0.1 ชั่วโมง เช่น 1.2 หรือ 1.5';
+  if (isSimFormType(f.type) && !L.normalizeSimCount(f.simCount)) return 'เลือกการนับชั่วโมง SIM: ไม่นับ / นับเป็น Single engine / นับเป็น Multi engine';
   const duties = allowedDuties(f.type);
   const previousFlight = state.editing ? state.flights.find((x) => x.id === state.editing) : null;
   const preservingLegacyDuty = previousFlight?.duty === f.duty;
@@ -351,6 +396,10 @@ function onSubmit(e) {
     toast(err, 4500);
     const field = !f.date ? '#f-date' : (!(f.hours > 0) || f.hours > 24) ? '#f-hours' : null;
     if (field) { $(field).scrollIntoView({ block: 'center', behavior: 'smooth' }); $(field).focus({ preventScroll: true }); }
+    else if (err.startsWith('เลือกการนับชั่วโมง SIM')) {
+      $('#sim-box').scrollIntoView({ block: 'center', behavior: 'smooth' });
+      $('#chips-sim .sim-chip')?.focus({ preventScroll: true });
+    }
     return;
   }
 
@@ -458,6 +507,10 @@ function startEdit(id) {
   renderMissionChips();
   $('#f-hours').value = f.hours;
   $('#f-note').value = f.note || '';
+  const editSim = L.isSimFlight(f) || isSimFormType(typeName);
+  $('#f-sim-count').value = editSim ? (L.simCountOf(f) || '') : '';
+  $('#f-sim-note').value = editSim ? (f.simNote || '') : '';
+  syncSimBox();
   for (const c of L.CONDS) {
     const v = L.num(f[c.key]);
     setCond(c.key, v > 0 ? v : null, v > 0 && Math.abs(v - L.num(f.hours)) < 1e-9);
@@ -514,12 +567,14 @@ function flightRow(f, no) {
   const route = [f.dep, f.dest].filter(Boolean).join(' → ');
   const minis = L.CONDS.filter((c) => L.num(f[c.key]) > 0).map((c) => `<span class="mini">${SHORT[c.key]}</span>`).join('');
   const meta = [f.mission].filter(Boolean).map(esc).join(' · ');
+  const simInfo = L.isSimFlight(f) ? simModeInfo(f) : null;
   return `<button class="flight" data-id="${esc(f.id)}" data-type="${esc(f.type)}" style="--t:${typeColor(f.type)}">
     <span class="f-main">
-      <span class="f-top"><span class="f-no">#${no}</span><span>${L.dmy(f.date)}</span><span class="f-type">${esc(f.type)}${f.number ? ' ' + esc(f.number) : ''}</span><span class="tag">${esc(f.duty)}</span></span>
+      <span class="f-top"><span class="f-no">#${no}</span><span>${L.dmy(f.date)}</span><span class="f-type">${esc(f.type)}${f.number ? ' ' + esc(f.number) : ''}</span><span class="tag">${esc(f.duty)}</span>${simInfo ? `<span class="sim-badge sim-${simInfo.key}">${esc(simInfo.short)}</span>` : ''}</span>
       ${route ? `<span class="f-route">${esc(route)}</span>` : ''}
       ${minis || meta ? `<span class="f-meta">${minis}${meta}</span>` : ''}
       ${f.note ? `<span class="f-note">หมายเหตุ: ${esc(f.note)}</span>` : ''}
+      ${f.simNote ? `<span class="f-note sim-note">หมายเหตุ SIM: ${esc(f.simNote)}</span>` : ''}
     </span>
     <span class="f-hours"><b>${L.fmt(f.hours)}</b><small>ชม.</small></span>
   </button>`;
@@ -567,30 +622,73 @@ function renderSummary() {
   const keys = Object.keys(t.byType).filter((k) => t.byType[k] > 0);
   const nameOf = (k) => L.aircraftById(k)?.name || k;
   const kindOfKey = (k) => L.aircraftById(k)?.kind || (L.SIMS.has(k) ? 'sim' : L.MULTI.has(k) ? 'multi' : 'single');
+  const isSimKey = (k) => kindOfKey(k) === 'sim';
   // P1-1: ทุก key เป็น aircraftId
-  // ตารางหลัก: SIM เข้าหน้าที่เฉพาะ SP (เป็นชั่วโมงบินจริง) — duty อื่นแยกแสดงในหมายเหตุใต้ตาราง
-  const dutyVal = (k, d) => kindOfKey(k) === 'sim' ? (d === 'SP' ? L.num(t.byTypeDuty[`${k}|SP`]) : 0) : L.num(t.byTypeDuty[`${k}|${d}`]);
-  const dutyKeys = keys.filter((k) => kindOfKey(k) !== 'sim' || dutyVal(k, 'SP') > 0);
-  // แถบสัดส่วนต้องใช้ยอด "จริง" ของแถวนั้น (SIM = SP เท่านั้น) ให้ตรงกับตาราง/Excel Q
-  const barVal = (k) => (kindOfKey(k) === 'sim' ? dutyVal(k, 'SP') : L.num(t.byType[k]));
+  // v46: SIM นับเป็นชั่วโมงจริงตามการนับต่อเที่ยว (single/multi) + legacy SP ก่อน Migration/ยอดยกมา
+  const simFlights = state.flights.filter((f) => L.isSimFlight(f));
+  const round10 = (v) => Math.round(v * 10) / 10;
+  const sumHours = (list) => round10(list.reduce((s, f) => s + L.num(f.hours), 0));
+  const openingSimSp = (k) => {
+    const a = L.aircraftById(k);
+    const o = state.opening;
+    if (!o) return 0;
+    const byDuty = a ? (o.byAircraftDuty?.[a.id] || {}) : {};
+    return L.num(byDuty.SP ?? o.byTypeDuty?.[`${k}|SP`] ?? (a ? o.byTypeDuty?.[`${a.name}|SP`] : 0));
+  };
+  const simRealOfKey = (k) => {
+    const a = L.aircraftById(k);
+    const name = String(a?.name || k).toUpperCase();
+    const list = simFlights.filter((f) => (f.aircraftId ? f.aircraftId === k : String(f.type || '').toUpperCase() === name));
+    let v = 0;
+    for (const f of list) {
+      const c = L.simCountOf(f);
+      if (c === 'single' || c === 'multi' || (c === null && String(f.duty || '').trim().toUpperCase() === 'SP')) v = round10(v + L.num(f.hours));
+    }
+    return round10(v + openingSimSp(k));
+  };
+  const simSingle = sumHours(simFlights.filter((f) => L.simCountOf(f) === 'single'));
+  const simMulti = sumHours(simFlights.filter((f) => L.simCountOf(f) === 'multi'));
+  const simLegacyFlights = sumHours(simFlights.filter((f) => L.simCountOf(f) === null && String(f.duty || '').trim().toUpperCase() === 'SP'));
+  const simKeySet = new Set([...keys.filter(isSimKey), ...L.getAircraft().filter((a) => a.kind === 'sim').map((a) => a.id)]);
+  const simLegacyOpening = round10([...simKeySet].reduce((s, k) => s + openingSimSp(k), 0));
+  const simLegacy = round10(simLegacyFlights + simLegacyOpening);
+  const simReal = round10(simSingle + simMulti + simLegacy);
+  const simTotal = L.num(t.sim);
+  const simNone = Math.max(0, round10(simTotal - simReal));
+  const simNotes = simFlights.filter((f) => String(f.simNote || '').trim());
+
+  // ตารางหลัก: SIM แสดงทุกหน้าที่แยกในแถวของตัวเอง (เหมือน Excel C:H) แต่ยอดรวมแถว SIM = เฉพาะที่นับจริง
+  const dutyVal = (k, d) => L.num(t.byTypeDuty[`${k}|${d}`]);
+  const dutyKeys = keys;
+  // แถบสัดส่วนใช้ยอด "จริง" ของแถวนั้น (SIM = ที่เลือกนับ Single/Multi + legacy SP)
+  const barVal = (k) => (isSimKey(k) ? simRealOfKey(k) : L.num(t.byType[k]));
   const barKeys = keys.filter((k) => barVal(k) > 0);
   const duties = L.DUTIES.filter((d) => dutyKeys.some((k) => dutyVal(k, d) > 0));
   if (!duties.length) duties.push('CP/PI');
   const cell = (v) => (v ? L.fmt(v) : '–');
 
-  // รวมของแถว SIM ในตารางหลักต้องเป็น SP เท่านั้น (ไม่ใช่ยอด SIM ทุกหน้าที่)
-  const rowTotal = (k) => kindOfKey(k) === 'sim' ? dutyVal(k, 'SP') : L.num(t.byType[k]);
+  const rowTotal = (k) => (isSimKey(k) ? simRealOfKey(k) : L.num(t.byType[k]));
   const rows = dutyKeys.map((k) => `<tr><td>${esc(nameOf(k))}</td>${duties.map((d) => `<td>${cell(dutyVal(k, d))}</td>`).join('')}<td><b>${L.fmt(rowTotal(k))}</b></td></tr>`).join('');
-  const dutyTotals = duties.map((d) => dutyKeys.reduce((a, k) => a + dutyVal(k, d), 0));
+  // แถวรวมตามหน้าที่หักแถว SIM ออก (เหมือน Excel C20:H20) เพราะ SIM แยกแสดงในตาราง SIM ด้านล่าง
+  const dutyTotals = duties.map((d) => dutyKeys.filter((k) => !isSimKey(k)).reduce((a, k) => a + dutyVal(k, d), 0));
 
-  // SIM แยกตามหน้าที่: แสดงเป็นหมายเหตุใต้ตารางเดิม (ไม่เพิ่มตารางใหม่)
-  // ไม่นำไปบวกกับชั่วโมงเครื่องจริง; เฉพาะ SP ที่นับเป็นชั่วโมงบินจริง
-  const simKeys = keys.filter((k) => kindOfKey(k) === 'sim');
-  const simByDuty = L.simDutyBreakdown(t);
-  const simDuties = L.DUTIES.filter((d) => L.num(simByDuty[d]) > 0);
-  const simRealHours = L.num(simByDuty.SP);
-  const simNote = simKeys.length
-    ? `SIM ทั้งหมด ${L.fmt(t.sim)} ชม. แยกตามหน้าที่: ${simDuties.length ? simDuties.map((d) => `${d} ${L.fmt(simByDuty[d])}`).join(' · ') : 'ยังไม่มีข้อมูล'} — ไม่นำไปบวกกับชั่วโมงเครื่องจริง; เฉพาะ SP ${L.fmt(simRealHours)} ชม. รวมในชั่วโมงบินจริง/Excel (รวมยอดยกมาตั้งแต่เป็นนักเรียน)`
+  const simCard = (simFlights.length || simTotal > 0 || simReal > 0) ? `<section class="card"><h2>ชั่วโมง SIM ตามการนับ</h2>
+    <div class="scroll"><table>
+      <thead><tr><th>การนับ</th><th>ชั่วโมง</th><th>ผลต่อชั่วโมงบินจริง</th></tr></thead>
+      <tbody>
+        <tr><td>นับเป็น Single engine</td><td>${cell(simSingle)}</td><td>${simSingle ? 'นับจริง (คอลัมน์ O)' : '–'}</td></tr>
+        <tr><td>นับเป็น Multi engine</td><td>${cell(simMulti)}</td><td>${simMulti ? 'นับจริง (คอลัมน์ P)' : '–'}</td></tr>
+        <tr><td>กติกาเดิม (SIM SP / ยอดยกมา SP)</td><td>${cell(simLegacy)}</td><td>${simLegacy ? 'นับจริง (helper legacy)' : '–'}</td></tr>
+        <tr><td>ไม่นับเป็นชั่วโมงจริง</td><td>${cell(simNone)}</td><td>ไม่นับ</td></tr>
+      </tbody>
+      <tfoot><tr><td>รวม SIM ทั้งหมด (Excel N)</td><td><b>${L.fmt(simTotal)}</b></td><td><b>นับจริง ${L.fmt(simReal)}</b></td></tr></tfoot>
+    </table></div>
+    <p class="muted small" style="margin:8px 0 0">SIM ที่เลือกนับเป็น Single/Multi จะถูกบวกในชั่วโมงบินจริง (${L.fmt(t.hours)} ชม.) และใน Excel Summary คอลัมน์ O/P/Q/I; คอลัมน์ N ยังแสดงยอด SIM ทั้งหมด · SIM ที่ไม่นับยังอยู่ในยอด Simulator แต่ไม่ถูกบวกในชั่วโมงบินจริง/Excel Q</p>
+    ${simNotes.length ? `<div class="sim-notes"><div class="lbl">หมายเหตุชั่วโมง SIM <small class="muted">(แสดงในแอปและเป็น Excel comment ที่ Summary!N20)</small></div><ul>${simNotes.map((f) => `<li><b>${esc(L.dmy(f.date))}</b> ${esc(f.type)} · ${esc(f.duty)} · ${L.fmt(f.hours)} ชม. <span class="sim-badge sim-${simModeInfo(f).key}">${esc(simModeInfo(f).short)}</span><br>${esc(String(f.simNote).trim())}</li>`).join('')}</ul></div>` : ''}
+  </section>` : '';
+  const simDuty = L.simDutyBreakdown(t);
+  const simDutyNote = keys.some(isSimKey)
+    ? `<p class="muted small" style="margin:8px 0 0">SIM แยกตามหน้าที่ (ทุกโหมดการนับ): ${L.DUTIES.filter((d) => L.num(simDuty[d]) > 0).map((d) => `${d} ${L.fmt(simDuty[d])}`).join(' · ') || 'ยังไม่มีข้อมูล'} — ดูการนับจริง/ไม่นับในตาราง “ชั่วโมง SIM ตามการนับ” ด้านล่าง</p>`
     : '';
 
   const today = L.todayISO();
@@ -629,17 +727,18 @@ function renderSummary() {
         <thead><tr><th>แบบ</th>${duties.map((d) => `<th>${d}</th>`).join('')}<th>รวม</th></tr></thead>
         <tbody>${rows || `<tr><td colspan="${duties.length + 2}" class="muted">ยังไม่มีข้อมูล</td></tr>`}</tbody>
         <tfoot><tr><td>รวม</td>${dutyTotals.map((v) => `<td><b>${v ? L.fmt(v) : '–'}</b></td>`).join('')}<td><b>${L.fmt(t.hours)}</b></td></tr></tfoot>
-      </table></div>${simNote ? `<p class="muted small" style="margin:8px 0 0">${esc(simNote)}</p>` : ''}</section>
+      </table></div>${simDutyNote}</section>
+    ${simCard}
     <section class="card"><h2>ประเภทการบิน</h2><div class="stats">
       ${stat('Single engine', t.single)}${stat('Multi engine', t.multi)}
-      ${stat('Simulator', t.sim)}${stat('X-Country', t.xc)}
+      ${stat('Simulator (SIM ทั้งหมด)', t.sim)}${stat('X-Country', t.xc)}
       ${stat('Night Un-aided', t.nightUn)}${stat('Night NVG', t.nvg)}
       ${stat('IFR Training', t.ifr)}${stat('IMC', t.imc)}
     </div></section>
     ${t.note ? `<section class="card opening-note"><h2>หมายเหตุยอดยกมา</h2><p class="muted small">${esc(t.note)}</p></section>` : ''}
     <section class="card"><h2>ชั่วโมงบินล่าสุด</h2><div class="stats recent-stats" style="grid-template-columns:repeat(3,1fr)">
       ${recentStat('30 วัน', 30)}${recentStat('90 วัน', 90)}${recentStat('365 วัน', 365)}
-    </div><p class="muted small" style="margin-bottom:0">นับเฉพาะเที่ยวบินที่บันทึกในแอป (ไม่รวมยอดยกมา); ยอดย่อยแยกแบบอากาศยาน ผลรวมย่อยเท่ากับยอดรวม</p></section>`;
+    </div><p class="muted small" style="margin-bottom:0">นับเฉพาะเที่ยวบินที่บันทึกในแอป (ไม่รวมยอดยกมา); SIM นับตามการนับที่เลือกไว้ต่อเที่ยว (Single/Multi = นับจริง, ไม่นับ = ไม่นับ); ยอดย่อยแยกแบบอากาศยาน ผลรวมย่อยเท่ากับยอดรวม</p></section>`;
 }
 
 // ---------------------------------------------------------------- ตั้งค่า
@@ -957,7 +1056,7 @@ function initPageBreaks() {
   const commit = (list, msg) => {
     state.pageBreaks = L.normalizePageBreaks(list);
     L.setPageBreaks(state.pageBreaks);
-    state.config = { v: 2, aircraft: L.getAircraft(), pageBreaks: state.pageBreaks };
+    state.config = { ...(state.config || {}), v: 2, aircraft: L.getAircraft(), pageBreaks: state.pageBreaks };
     renderCurrent();
     toast(msg);
     saveConfig();
@@ -1028,7 +1127,7 @@ async function migrateDataModelV2() {
     toast('ยังไม่ย้ายข้อมูล: กรุณารอให้ Firebase ซิงค์เสร็จและมีสถานะ “ซิงค์แล้ว” ก่อน', 5500);
     return;
   }
-  const preview = L.prepareMigrationV2({ aircraft: L.getAircraft(), flights: state.rawFlights, opening: state.rawOpening, pageBreaks: state.pageBreaks });
+  const preview = L.prepareMigrationV2({ aircraft: L.getAircraft(), flights: state.rawFlights, opening: state.rawOpening, pageBreaks: state.pageBreaks, simCountMigration: Number(state.config?.simCountMigration) === 1 ? 1 : 0 });
   const q = preview.dataQuality;
   const lines = [
     `Aircraft: ${preview.config.aircraft.length} แบบ`,
@@ -1121,7 +1220,7 @@ function renderWelcome() {
 
 function finishWelcome(next) {
   state.welcome = false;
-  if (!state.config) write(backend.saveConfig({ v: 1, aircraft: L.getAircraft() })); // จดว่าตั้งค่าแล้ว จะไม่แสดงหน้าต้อนรับอีก
+  if (!state.config) write(backend.saveConfig({ v: 1, aircraft: L.getAircraft(), simCountMigration: 0 })); // จดว่าตั้งค่าแล้ว จะไม่แสดงหน้าต้อนรับอีก
   if (next === 'import') { showView('settings'); $('#file-xlsx').click(); }
   else if (next === 'opening') { showView('settings'); openOpeningDialog(); }
   else showView('add');
@@ -1268,12 +1367,14 @@ async function importXlsx(file) {
     if (newList && L.validateAircraft(L.normalizeAircraft(newList))) { alert(L.validateAircraft(L.normalizeAircraft(newList))); return; }
     // บันทึก config ทันทีที่ผู้ใช้ตอบรับรายการจากไฟล์ — กันกรณีไม่มีข้อมูลใหม่แล้ว return เร็วเกินไป
     const importConfig = L.normalizeAircraft(newList ?? L.getAircraft());
-    if (newList) {
-      state.config = { v: 2, aircraft: importConfig, pageBreaks: state.pageBreaks };
+    if (newList || !state.config) {
+      state.config = { ...(state.config || {}), version: 2, v: 2, aircraft: importConfig, pageBreaks: state.pageBreaks, simCountMigration: Number(state.config?.simCountMigration) === 1 ? 1 : 0 };
       write(backend.saveConfig(state.config));
-      L.setAircraft(importConfig); // ใช้รายการใหม่ทันที แม้ผู้ใช้จะกดยกเลิกขั้นตอนนำเข้าหลังจากนี้
-      renderTypeChips();
-      renderDutyChips();
+      if (newList) {
+        L.setAircraft(importConfig); // ใช้รายการใหม่ทันที แม้ผู้ใช้จะกดยกเลิกขั้นตอนนำเข้าหลังจากนี้
+        renderTypeChips();
+        renderDutyChips();
+      }
     }
     // rowToFlight เติม aircraftId จาก config ปัจจุบัน → ล้างก่อน เพื่อให้ name ของไฟล์เป็นตัวเลือก aircraft
     const incoming = incomingRaw.map((raw) => L.sanitizeFlight({ ...raw, aircraftId: null }, importConfig)).filter((f) => { if (!f) unreadable++; return !!f; });
@@ -1376,7 +1477,8 @@ async function downloadTemplate() {
 }
 
 function exportJson() {
-  const data = { app: 'pilot-logbook', version: 2, exportedAt: new Date().toISOString(), opening: state.rawOpening, aircraft: L.getAircraft(), pageBreaks: state.pageBreaks, flights: L.sortFlights(state.rawFlights), quarantine: state.quarantine };
+  const marker = Number(state.config?.simCountMigration) === 1 ? 1 : 0;
+  const data = { app: 'pilot-logbook', version: 2, exportedAt: new Date().toISOString(), opening: state.rawOpening, aircraft: L.getAircraft(), config: state.config, simCountMigration: marker, pageBreaks: state.pageBreaks, flights: L.sortFlights(state.rawFlights), quarantine: state.quarantine };
   download(`pilot-logbook-backup-${L.todayISO()}.json`, new Blob([JSON.stringify(data, null, 1)], { type: 'application/json' }));
 }
 
@@ -1403,15 +1505,18 @@ async function importJson(file) {
     const opening = L.sanitizeOpening(data.opening, activeConfig);
     const quarantine = Array.isArray(data.quarantine) ? data.quarantine : [];
     const breaks = L.normalizePageBreaks(data.pageBreaks || []);
+    const importedMarker = data.config && Object.prototype.hasOwnProperty.call(data.config, 'simCountMigration')
+      ? (Number(data.config.simCountMigration) === 1 ? 1 : 0)
+      : (data.simCountMigration != null ? (Number(data.simCountMigration) === 1 ? 1 : 0) : (Number(state.config?.simCountMigration) === 1 ? 1 : 0));
     if (aircraft && L.validateAircraft(aircraft)) throw new Error(L.validateAircraft(aircraft));
     if (data.flights.length !== flights.length) toast(`ข้ามรายการที่ข้อมูลไม่ครบ ${data.flights.length - flights.length} รายการ`, 5000);
     if (!confirm(`กู้คืน ${flights.length} เที่ยวบิน${opening ? ' และยอดยกมา' : ''}${aircraft ? ' และรายการแบบอากาศยาน (แทนที่รายการปัจจุบัน)' : ''}${breaks.length ? ` และจุดแถวว่าง ${breaks.length} จุด` : ''}${quarantine.length ? ` และข้อมูลที่กักกันไว้ ${quarantine.length} รายการ` : ''}?\nการกู้คืนเป็นแบบ merge: id ที่ซ้ำจะถูกแทนที่ด้วยข้อมูลในไฟล์ รายการอื่นในแอปยังอยู่\nข้อมูล Legacy Duty และค่าชั่วโมงที่ผิดความละเอียดจะถูกเก็บไว้พร้อมสถานะตรวจสอบ`)) return;
     state.pageBreaks = breaks;
     L.setPageBreaks(breaks);
-    if (aircraft || breaks.length) {
-      if (aircraft) L.setAircraft(aircraft);
-      await backend.saveConfig({ version: 2, v: 2, aircraft: L.getAircraft(), pageBreaks: breaks });
-    }
+    if (aircraft) L.setAircraft(aircraft);
+    const nextConfig = { ...(state.config || {}), version: 2, v: 2, aircraft: L.getAircraft(), pageBreaks: breaks, simCountMigration: importedMarker };
+    state.config = nextConfig;
+    await backend.saveConfig(nextConfig);
     await backend.saveMany(flights);
     if (quarantine.length) await backend.saveQuarantine(quarantine);
     if (opening) await backend.saveOpening(opening);
@@ -1441,6 +1546,57 @@ function renderCurrent() {
   else if (state.view === 'list') renderList();
   else if (state.view === 'summary') renderSummary();
   else if (state.view === 'settings') { renderSettings(); renderOrderInfo(); }
+  maybeAskSimMigration();
+}
+
+// ---------- v46: ถามครั้งเดียวสำหรับเที่ยว SIM เดิมที่ยังไม่ได้เลือกการนับ ----------
+function maybeAskSimMigration() {
+  if (state.simMigrationChecked || state.welcome || !state.user || !state.config) return;
+  if (Number(state.config.simCountMigration) === 1) return;
+  const pending = L.simCountPending(state.flights, L.getAircraft());
+  if (!pending) return;
+  const dlg = $('#dlg-sim-migration');
+  if (!dlg || dlg.open) return;
+  state.simMigrationChecked = true;
+  $('#sim-mig-count').textContent = String(pending);
+  document.querySelectorAll('#form-sim-migration input[name="sim-mig"]').forEach((r) => { r.checked = false; });
+  $('#sim-mig-error').hidden = true;
+  dlg.showModal();
+}
+
+function finishSimMigration(save, mode) {
+  const dlg = $('#dlg-sim-migration');
+  let changed = 0;
+  if (save) {
+    const res = L.applySimCountToSimFlights(state.flights, mode, L.getAircraft());
+    state.flights = res.flights;
+    changed = res.updated.length;
+    const byId = new Map(res.updated.map((f) => [f.id, f]));
+    state.rawFlights = state.rawFlights.map((r) => (byId.has(r.id) ? { ...r, simCount: byId.get(r.id).simCount } : r));
+    if (changed) write(backend.saveMany(res.updated));
+  }
+  state.config = { ...(state.config || {}), version: 2, v: 2, aircraft: L.getAircraft(), pageBreaks: state.pageBreaks, simCountMigration: 1 };
+  saveConfig();
+  state.simMigrationChecked = true;
+  if (dlg?.open) dlg.close('save');
+  renderCurrent();
+  toast(save ? `ตั้งค่าการนับ SIM เดิมแล้ว ${changed} รายการ` : 'ข้ามการตั้งค่า SIM เดิม — ใช้กติกาเดิม (เฉพาะ SP นับจริง)', 5000);
+}
+
+function initSimMigrationDialog() {
+  $('#form-sim-migration').addEventListener('submit', (e) => e.preventDefault());
+  $('#btn-sim-mig-save').addEventListener('click', () => {
+    const picked = document.querySelector('#form-sim-migration input[name="sim-mig"]:checked')?.value;
+    if (!L.normalizeSimCount(picked)) {
+      const err = $('#sim-mig-error');
+      err.textContent = 'เลือกวิธีการนับก่อนยืนยัน หรือกด “ข้ามไปก่อน”';
+      err.hidden = false;
+      return;
+    }
+    finishSimMigration(true, picked);
+  });
+  $('#btn-sim-mig-skip').addEventListener('click', () => finishSimMigration(false, null));
+  $('#dlg-sim-migration').addEventListener('cancel', (e) => e.preventDefault());
 }
 
 // ---------------------------------------------------------------- ธีม
@@ -1493,6 +1649,7 @@ async function main() {
   initTheme();
   initAircraftEditor();
   initPageBreaks();
+  initSimMigrationDialog();
   $('#btn-migrate-v2').addEventListener('click', migrateDataModelV2);
   initWelcome();
 
@@ -1536,10 +1693,10 @@ async function main() {
     onSynced() { state.synced = true; maybeWelcome(); },
     onUser(u) {
       const id = u ? (u.email || 'local') : null;
-      if (!id || (state.uid && state.uid !== id)) { clearLocalPrefs(); resetForm(state.keep); } // ไม่ให้ข้อมูลของผู้ใช้คนก่อนค้างในฟอร์ม
+      if (!id || (state.uid && state.uid !== id)) { clearLocalPrefs(); resetForm(state.keep); state.simMigrationChecked = false; } // ไม่ให้ข้อมูลของผู้ใช้คนก่อนค้างในฟอร์ม/สถานะ dialog
       state.uid = id || null;
       state.user = u;
-      if (!u) { state.synced = false; state.welcome = false; state.welcomeChecked = false; state.quarantine = []; }
+      if (!u) { state.synced = false; state.welcome = false; state.welcomeChecked = false; state.quarantine = []; state.simMigrationChecked = false; }
       showView(state.view);
     },
     onStatus(s) {

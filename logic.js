@@ -152,9 +152,21 @@ export const isValidHourIncrement = (value, { allowZero = false, max = Infinity 
 };
 const addHours = (a, b) => ((hoursToTenths(a) ?? 0) + (hoursToTenths(b) ?? 0)) / 10;
 
-// P1-SIM: SIM เป็นชั่วโมงบินจริงเฉพาะหน้าที่ SP; นอกนั้นยังอยู่ใน sim/loggedHours แต่ไม่เข้า hours
+// P1-SIM v46: SIM เลือกต่อเที่ยวได้ 3 แบบ (none/single/multi) ว่าจะนับเป็นชั่วโมงบินจริงหรือไม่
+// ข้อมูลเก่าที่ยังไม่มี simCount ใช้กติกาเดิม (เฉพาะ SP นับจริง) จนกว่าจะยืนยันครั้งแรก
+export const SIM_COUNTS = ['none', 'single', 'multi'];
+export const normalizeSimCount = (v) => {
+  const s = String(v ?? '').trim().toLowerCase();
+  return SIM_COUNTS.includes(s) ? s : null;
+};
 export const isSimFlight = (f, idx = index) => resolveAircraft(f, idx)?.kind === 'sim';
-export const isRealFlight = (f, idx = index) => !isSimFlight(f, idx) || upper(f?.duty) === 'SP';
+export const simCountOf = (f) => normalizeSimCount(f?.simCount);
+export const isRealFlight = (f, idx = index) => {
+  if (!isSimFlight(f, idx)) return true;
+  const count = simCountOf(f);
+  if (count) return count !== 'none';
+  return upper(f?.duty) === 'SP'; // legacy ก่อน migration ครั้งแรก
+};
 
 export function coverageGaps(flights, opening = null, aircraftList = null) {
   const idx = makeIndex(aircraftList || aircraftRecords);
@@ -322,10 +334,17 @@ export function addFlight(t, f, idx = index) {
   const key = typeKey(f, idx);
 
   t.loggedHours = addHours(t.loggedHours, h);
-  if (isRealFlight(f, idx)) t.hours = addHours(t.hours, h);
-  if (a?.kind === 'single') t.single = addHours(t.single, h);
-  if (a?.kind === 'multi') t.multi = addHours(t.multi, h);
-  if (a?.kind === 'sim') t.sim = addHours(t.sim, h);
+  if (a?.kind === 'sim') {
+    t.sim = addHours(t.sim, h); // SIM total = ชั่วโมงที่กรอกทั้งหมด (คอลัมน์ N)
+    const count = simCountOf(f);
+    if (count === 'single') { t.single = addHours(t.single, h); t.hours = addHours(t.hours, h); }
+    else if (count === 'multi') { t.multi = addHours(t.multi, h); t.hours = addHours(t.hours, h); }
+    else if (!count && upper(f.duty) === 'SP') t.hours = addHours(t.hours, h); // legacy ก่อน migration
+  } else {
+    if (isRealFlight(f, idx)) t.hours = addHours(t.hours, h);
+    if (a?.kind === 'single') t.single = addHours(t.single, h);
+    if (a?.kind === 'multi') t.multi = addHours(t.multi, h);
+  }
   for (const c of CONDS) t[c.key] = addHours(t[c.key], num(f[c.key]));
 
   t.byType[key] = addHours(t.byType[key] || 0, h);
@@ -617,15 +636,30 @@ export function rowToFlight(row) {
   const a = rowAircraft(row);
   const n = (v) => Math.max(0, num(v));
   const note = clean(row[67]) || clean(row[56]) || clean(row[54]);
+  // Hidden helper DH (index 111) = 1 single / 2 multi / 3 legacy SP (นับจริงแต่ยังไม่ระบุเครื่องยนต์) / 0 none
+  // DI (index 112) = sim note
+  const rawCode = row[111];
+  let simCount;
+  if (rawCode !== null && rawCode !== undefined && String(rawCode).trim() !== '') {
+    const code = Number(rawCode);
+    if (code === 0) simCount = 'none';
+    else if (code === 1) simCount = 'single';
+    else if (code === 2) simCount = 'multi';
+    // code 3 = legacy SP → คงเป็น undefined เพื่อใช้กติกาเดิม
+  }
+  const simNote = clean(row[112]);
   let mission = clean(row[6]);
   if (/^flight\s*trainni?ng$/i.test(mission)) mission = 'Flight Training';
-  return {
+  const out = {
     date, type,
     aircraftId: a?.id || clean(row[108]) || null,
     number: clean(row[3]), dep: clean(row[4]), dest: clean(row[5]), mission,
     duty: clean(row[7]), hours,
     xc: n(row[19]), nightUn: n(row[20]), nvg: n(row[21]), ifr: n(row[22]), imc: n(row[23]), note,
   };
+  if (simCount) out.simCount = simCount;
+  if (simNote) out.simNote = simNote;
+  return out;
 }
 
 export function isUnreadableDataRow(row, rowIndex) {
@@ -662,6 +696,15 @@ export function sanitizeFlight(f, aircraftList = null) {
     mission, duty, note: txt(f.note, 500),
     ord: Number.isFinite(Number(f.ord)) ? Number(f.ord) : 0,
   };
+  if (matched?.kind === 'sim') {
+    const count = normalizeSimCount(f.simCount);
+    if (count) out.simCount = count;
+    else if (f.simCount != null && String(f.simCount).trim() !== '') {
+      out.simCount = 'none';
+      issues.push({ code: 'SIM_COUNT_INVALID', field: 'simCount', value: f.simCount });
+    }
+    out.simNote = txt(f.simNote, 500);
+  }
   for (const c of CONDS) {
     const v = Math.max(0, num(f[c.key]));
     out[c.key] = Math.min(v, hours);
@@ -932,7 +975,7 @@ export function hasOpeningData(o) {
 }
 
 // ---------- Migration v1 -> v2 (pure) ----------
-export function prepareMigrationV2({ aircraft = DEFAULT_AIRCRAFT, flights = [], opening = null, pageBreaks: breaks = [] } = {}) {
+export function prepareMigrationV2({ aircraft = DEFAULT_AIRCRAFT, flights = [], opening = null, pageBreaks: breaks = [], simCountMigration = 0 } = {}) {
   const config = normalizeAircraft(aircraft);
   const idx = makeIndex(config);
   const quarantine = [];
@@ -1005,7 +1048,7 @@ export function prepareMigrationV2({ aircraft = DEFAULT_AIRCRAFT, flights = [], 
   };
   return {
     version: 2,
-    config: { version: 2, v: 2, aircraft: config, pageBreaks: normalizePageBreaks(breaks) },
+    config: { version: 2, v: 2, aircraft: config, pageBreaks: normalizePageBreaks(breaks), simCountMigration: Number(simCountMigration) || 0 },
     flights: migratedFlights,
     quarantine,
     opening: migratedOpening,
@@ -1017,6 +1060,7 @@ export function prepareMigrationV2({ aircraft = DEFAULT_AIRCRAFT, flights = [], 
 // กันกรณีแบบอากาศยานคนละลำแต่ชื่อเดียวกันถูกตัดทิ้งเป็น duplicate
 export const flightKey = (f) => [
   f.date, f.type, f.aircraftId || '', f.number, f.dep, f.dest, f.duty, num(f.hours),
+  normalizeSimCount(f.simCount) || '',
   ...CONDS.map((c) => num(f[c.key])),
 ].join('|');
 
@@ -1030,4 +1074,27 @@ export function filterNew(existing, incoming) {
     else out.push(f);
   }
   return out;
+}
+
+// ตั้งค่าการนับ SIM ให้เที่ยวบิน SIM เดิมทั้งหมดครั้งเดียว (ใช้ในหน้าต่างถามครั้งแรกหลังอัปเดต)
+// onlyMissing = true (ค่าเริ่มต้น): แตะเฉพาะเที่ยว SIM ที่ยังไม่มี simCount เพื่อไม่ทับค่าที่ผู้ใช้เลือกใหม่แล้ว
+export function applySimCountToSimFlights(flights = [], mode = 'none', aircraftList = null, { onlyMissing = true } = {}) {
+  const count = normalizeSimCount(mode) || 'none';
+  const idx = makeIndex(aircraftList || aircraftRecords);
+  const updated = [];
+  const out = (Array.isArray(flights) ? flights : []).map((f) => {
+    if (!f || typeof f !== 'object' || !isSimFlight(f, idx)) return f;
+    const cur = normalizeSimCount(f.simCount);
+    if (onlyMissing ? cur !== null : cur === count) return f;
+    const next = { ...f, simCount: count };
+    updated.push(next);
+    return next;
+  });
+  return { flights: out, updated };
+}
+
+// จำนวนเที่ยวบิน SIM ที่ยังไม่ระบุการนับ (ใช้ตัดสินว่าจะแสดงหน้าต่างถามครั้งแรกหรือไม่)
+export function simCountPending(flights = [], aircraftList = null) {
+  const idx = makeIndex(aircraftList || aircraftRecords);
+  return (Array.isArray(flights) ? flights : []).filter((f) => f && typeof f === 'object' && isSimFlight(f, idx) && normalizeSimCount(f.simCount) === null).length;
 }

@@ -21,7 +21,7 @@ test('Audit v23: Summary O20/P20 ไม่เหลือ cached <v>0</v> ที
     assert.match(c, /<f>SUM\([NOP]5:[NOP]19\)<\/f>/, `${ref} ต้องมีสูตรอยู่`);
     assert.doesNotMatch(c, /<v>/, `${ref} ห้ามเหลือ cached value`);
   }
-  assert.match(cell(out, 'Q20'), /SUM\(O20:P20,H12\)/);
+  assert.match(cell(out, 'Q20'), /SUM\(O20:P20,'S200'!EG24\)/);
 });
 
 test('Audit v23: คอลัมน์ O = SINGLE, P = MULTI, N = SIM ตาม slot ของแม่แบบ', () => {
@@ -31,6 +31,7 @@ test('Audit v23: คอลัมน์ O = SINGLE, P = MULTI, N = SIM ตาม 
   // slot: 0=AW139(row5), 1=AW149(row6), 3=BELL212(row8) เป็น multi
   for (const r of [5, 6, 8]) assert.match(cell(out, `P${r}`), /<f>SUM\(C\d+:H\d+\)<\/f>/);
   assert.match(cell(out, 'N12'), /'S200'!S24/); // SIM อยู่ slot สุดท้ายของแม่แบบ
-  assert.doesNotMatch(cell(out, 'O12'), /<f>/);
-  assert.doesNotMatch(cell(out, 'P12'), /<f>/);
+  assert.match(cell(out, 'O12'), /'S200'!DQ24/); // helper SIM single slot 7
+  assert.match(cell(out, 'P12'), /'S200'!DY24/); // helper SIM multi slot 7
+  assert.match(cell(out, 'Q12'), /O12\+P12\+'S200'!EG24/);
 });

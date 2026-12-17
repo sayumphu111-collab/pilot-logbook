@@ -90,6 +90,20 @@
           <select id="f-duty" hidden tabindex="-1" aria-hidden="true"></select>
         </div>
 
+        <div class="field sim-box" id="sim-box" hidden>
+          <span class="lbl" id="lbl-sim-count">การนับชั่วโมง SIM <small class="muted">(ต้องเลือกทุกครั้ง)</small></span>
+          <div id="chips-sim" class="chips" role="radiogroup" aria-labelledby="lbl-sim-count">
+            <button type="button" class="chip sim-chip" role="radio" aria-checked="false" data-sim="none">ไม่นับ</button>
+            <button type="button" class="chip sim-chip" role="radio" aria-checked="false" data-sim="single">นับเป็น Single engine</button>
+            <button type="button" class="chip sim-chip" role="radio" aria-checked="false" data-sim="multi">นับเป็น Multi engine</button>
+          </div>
+          <input id="f-sim-count" type="hidden" value="" hidden>
+          <label class="sim-note-field" for="f-sim-note">หมายเหตุชั่วโมง SIM <small class="muted">(แสดงในแอป + Excel comment ที่ Summary!N20)</small>
+            <input id="f-sim-note" type="text" maxlength="500" placeholder="เช่น FFS AW139 recurrent / SIM session">
+          </label>
+          <p class="muted small sim-hint">SIM ที่เลือก “ไม่นับ” จะยังอยู่ในยอด Simulator แต่ไม่บวกกับชั่วโมงบินจริง/Excel (คอลัมน์ I, Q) · เลือก “นับเป็น Single/Multi” เพื่อรวมเป็นชั่วโมงจริงและแยกคอลัมน์ O/P</p>
+        </div>
+
         <div class="field">
           <span class="lbl" id="lbl-mission">ภารกิจ</span>
           <div id="chips-mission" class="chips" role="radiogroup" aria-labelledby="lbl-mission"></div>
@@ -269,6 +283,7 @@
         <ul>
           <li><b>ชั่วโมงบิน</b>: พิมพ์ หรือกดปุ่ม − / + ครั้งละ 0.1</li>
           <li><b>แบบอากาศยาน / หน้าที่</b>: แตะชิปเพื่อเลือก (CP/PI, PC, MP, IP, SP, SOLO)</li>
+          <li><b>เที่ยวบิน SIM</b>: เมื่อเลือกแบบอากาศยานชนิดเครื่องฝึกบินจำลอง (SIM) ต้องเลือกทุกครั้งว่าจะ <b>ไม่นับ</b> / <b>นับเป็น Single engine</b> / <b>นับเป็น Multi engine</b> (ค่าเริ่มต้นไม่เลือกให้ กันลืม) และใส่ <b>หมายเหตุชั่วโมง SIM</b> ได้ (แสดงในแอปและส่งเป็น Excel comment ที่ Summary!N20) — เลือก Single/Multi แล้วจะรวมเป็นชั่วโมงบินจริงและแยกคอลัมน์ O/P; เลือกไม่นับจะอยู่แค่ยอด Simulator (คอลัมน์ N) โดยไม่บวกชั่วโมงจริง/คอลัมน์ Q</li>
           <li><b>ภารกิจ</b>: แตะชิป (ชุดเดียวกับรายการเลือกในไฟล์ Excel) แตะซ้ำเพื่อยกเลิก ถ้าไม่มีให้กด “อื่นๆ (พิมพ์เอง)” แล้วพิมพ์ แอปจะจำไว้เป็นชิปให้ครั้งต่อไป</li>
           <li><b>ต้นทาง ปลายทาง</b>: พิมพ์ได้อิสระ แอปจำคำที่เคยใช้ให้เลือก หลังบันทึก ต้นทางเที่ยวถัดไปจะเติมจากปลายทางเที่ยวก่อน</li>
           <li><b>สภาพการบิน</b> (X-Country, Night, NVG, IFR, IMC): แตะชิปเพื่อเลือก ค่าเริ่มต้นเท่าชั่วโมงบิน ถ้าเป็นแค่บางส่วนให้แก้ตัวเลขที่ปรากฏข้างชิป</li>
@@ -304,9 +319,9 @@
           <li><b>สัดส่วนตามแบบอากาศยาน</b> — แถบเปรียบเทียบชั่วโมงแต่ละแบบ</li>
           <li><b>ชั่วโมงบินตามแบบ × หน้าที่</b> — ตาราง CP/PI, PC, MP, IP, SP, SOLO</li>
           <li><b>ประเภทการบิน</b> — Single engine, Multi engine, Simulator, X-Country, Night Un-aided, Night NVG, IFR Training, IMC</li>
-          <li><b>ชั่วโมงบินล่าสุด</b> — 30/90/365 วัน แสดงยอดรวมและแยกชั่วโมงตามแบบอากาศยาน ผลรวมย่อยเท่ากับยอดรวม (นับเฉพาะเที่ยวบินที่บันทึกในแอป ไม่รวมยอดยกมา; SIM นอก SP ไม่นับ)</li>
+          <li><b>ชั่วโมงบินล่าสุด</b> — 30/90/365 วัน แสดงยอดรวมและแยกชั่วโมงตามแบบอากาศยาน ผลรวมย่อยเท่ากับยอดรวม (นับเฉพาะเที่ยวบินที่บันทึกในแอป ไม่รวมยอดยกมา; SIM นับตามการนับที่เลือกไว้ต่อเที่ยว)</li>
         </ul>
-        <p class="muted small">หมายเหตุใต้ตารางแสดงยอด SIM แยกหน้าที่: เฉพาะ <b>SP</b> ที่นับเป็นชั่วโมงบินจริง ส่วน CP/PI, PC, IP ของ SIM แยกแสดงใน Excel คอลัมน์ N แต่ไม่บวกกับชั่วโมงเครื่องจริง ข้อมูลสภาพการบินแยกตามแบบยังดูได้ใน Excel Summary ช่อง I:M ครับ</p>
+        <p class="muted small"><b>ชั่วโมง SIM ตามการนับ</b> แสดงยอด SIM ทั้งหมด (Excel N) แยกเป็น นับเป็น Single engine (O), นับเป็น Multi engine (P), กติกาเดิม SP/ยอดยกมา (legacy helper) และไม่นับเป็นชั่วโมงจริง (ไม่บวกใน Q) พร้อมรายการหมายเหตุ SIM ที่จะไปเป็น Excel comment ที่ <b>Summary!N20</b> — ตารางหลักแสดง SIM แยกทุกหน้าที่ในแถวของตัวเอง แต่ยอดรวมแถว SIM และแถบสัดส่วนนับเฉพาะที่นับจริง ข้อมูลสภาพการบินแยกตามแบบยังดูได้ใน Excel Summary ช่อง I:M ครับ</p>
       </details>
 
       <details>
@@ -332,7 +347,9 @@
         <ul>
           <li><b>นำเข้า</b>: ใช้ไฟล์ที่เป็นแม่แบบสมุดล็อกบุ๊กเดียวกับของระบบ (ชีต Summary + S1, S2, …) เที่ยวบินที่ซ้ำกับที่มีอยู่จะข้ามให้ ถ้าไฟล์ใช้แบบอากาศยานที่ยังไม่มีในรายการ แอปจะถามว่าให้เพิ่มหรือใช้ตามไฟล์</li>
           <li><b>ส่งออก</b>: ได้ไฟล์รูปแบบเดียวกับต้นฉบับ (สูตร สี เส้นครบ) ชื่อแบบอากาศยานตามรายการของคุณ รองรับ <b>3,600 แถวข้อมูล</b> (200 ชีต × 18 แถว รวมแถวว่าง) เปิดด้วย Excel / Google Sheets ซึ่งจะคำนวณสูตรตอนเปิดไฟล์</li>
-          <li><b>Summary</b>: N = SIM, O = SINGLE, P = MULTI, Q = TOTAL; C:H = หน้าที่, I:M = NVG/Un-Aided/X-Country/IFR/IMC</li>
+          <li><b>Summary</b>: N = SIM ทั้งหมด, O = SINGLE (รวม SIM ที่เลือกนับเป็น Single), P = MULTI (รวม SIM ที่เลือกนับเป็น Multi), Q = TOTAL (O+P + SIM กติกาเดิม/ยอดยกมา SP; ไม่รวม SIM ที่เลือกไม่นับ); C:H = หน้าที่, I:M = NVG/Un-Aided/X-Country/IFR/IMC</li>
+          <li><b>หมายเหตุ SIM</b>: ข้อความหมายเหตุชั่วโมง SIM ของทุกเที่ยวที่กรอกไว้จะถูกส่งออกเป็น Excel comment ที่เซลล์ <b>Summary!N20</b> (เปิดดูได้โดยชี้เมาส์/แตะที่เซลล์ N20) และคอลัมน์ตัวช่วยซ่อน DH (รหัสการนับ SIM), DI (หมายเหตุ SIM), DJ:EG (ยอดสะสม SIM single/multi/legacy ต่อ slot) ใช้คำนวณ Summary</li>
+          <li><b>นำเข้าไฟล์ที่ส่งออกจากแอป</b>: รหัสการนับ SIM ในคอลัมน์ DH และหมายเหตุ SIM ใน DI จะถูกอ่านกลับมา (DH 0=ไม่นับ, 1=Single, 2=Multi) ส่วนเที่ยว SIM จากไฟล์รุ่นเก่าที่ไม่มีรหัสจะถูกถามตั้งค่าครั้งเดียวหลังนำเข้า</li>
           <li>ต้องต่อเน็ตเมื่อนำเข้า/ส่งออกครั้งแรก เพราะแอปโหลดตัวช่วยอ่าน/เขียนไฟล์</li>
           <li>ถ้าค่าใน Excel ยังเป็น 0 ให้เปิดด้วย Excel หรือ Google Sheets สักครั้งเพื่อให้สูตรคำนวณใหม่</li>
         </ul>
@@ -343,7 +360,8 @@
         <ul>
           <li>ดาวน์โหลดได้ที่ <b>ตั้งค่า → นำเข้า/ส่งออก → ดาวน์โหลดแม่แบบ Excel เปล่า</b> หรือใช้ไฟล์ <code>template.xlsx</code> ที่แน่มากับแอป</li>
           <li>กรอกแต่ละชีต <b>S1–S200</b> เริ่มแถว <b>4–21</b> (หน้าละ 18 แถว)</li>
-          <li>คอลัมน์หลัก: <b>B</b>=วันที่, <b>C</b>=แบบ, <b>D</b>=หมายเลข, <b>E/F</b>=ต้นทาง/ปลายทาง, <b>G</b>=ภารกิจ, <b>H</b>=หน้าที่, <b>I</b>=ชั่วโมงบิน, <b>T:X</b>=สภาพการบิน, <b>BP</b>=หมายเหตุ</li>
+          <li>คอลัมน์หลัก: <b>B</b>=วันที่, <b>C</b>=แบบ, <b>D</b>=หมายเลข, <b>E/F</b>=ต้นทาง/ปลายทาง, <b>G</b>=ภารกิจ, <b>H</b>=หน้าที่, <b>I</b>=ชั่วโมงบินจริง, <b>T:X</b>=สภาพการบิน, <b>BP</b>=หมายเหตุ</li>
+          <li><b>แถว SIM</b>: กรอกชั่วโมงที่ <b>I</b> ตามปกติ (หรือปล่อยให้ตัวช่วย DG/DH คุมยอดเมื่อส่งออกจากแอป — คอลัมน์ซ่อน DH = รหัสการนับ SIM, DI = หมายเหตุ SIM ตั้งแต่คอลัมน์ DE ถึง EG ใช้สำหรับส่งออก/คำนวณ ไม่ต้องกรอกเอง)</li>
           <li>วันที่ในช่อง B ต้องเป็นวันที่จริง ไม่ใช่ข้อความ</li>
           <li>แถว <b>23 ของ S1</b> คือ Total Last Page (ยอดยกมา); แถว 24 คือ Total Forward (ยอดสะสม)</li>
           <li>อย่าแก้สูตรใน <b>J4/K4/K5</b>, แถว 24 และชีต Summary — แอป/Excel จะคำนวณให้เอง</li>
@@ -359,7 +377,7 @@
 
       <details>
         <summary>สำรองและกู้คืนข้อมูล</summary>
-        <p>ตั้งค่า → นำเข้า/ส่งออก → <b>“สำรองข้อมูล (JSON)”</b> ได้ไฟล์ที่เก็บ เที่ยวบิน ยอดยกมา รายการแบบอากาศยาน <b>จุดแถวว่าง (pageBreaks)</b> และข้อมูลที่กักกันไว้ เก็บไว้ในที่ปลอดภัย ใช้ <b>“กู้คืนจากไฟล์สำรอง”</b> เมื่อเปลี่ยนเครื่องหรือต้องการย้อนกลับ (การกู้คืนเป็นแบบ merge: id ที่ซ้ำจะถูกแทนที่)</p>
+        <p>ตั้งค่า → นำเข้า/ส่งออก → <b>“สำรองข้อมูล (JSON)”</b> ได้ไฟล์ที่เก็บ เที่ยวบิน (รวมการนับ SIM <code>simCount</code> และหมายเหตุ SIM <code>simNote</code>) ยอดยกมา รายการแบบอากาศยาน <b>จุดแถวว่าง (pageBreaks)</b> <b>config (รวมสถานะการตั้งค่าการนับ SIM เดิม)</b> และข้อมูลที่กักกันไว้ เก็บไว้ในที่ปลอดภัย ใช้ <b>“กู้คืนจากไฟล์สำรอง”</b> เมื่อเปลี่ยนเครื่องหรือต้องการย้อนกลับ (การกู้คืนเป็นแบบ merge: id ที่ซ้ำจะถูกแทนที่)</p>
       </details>
 
       <details>
@@ -429,6 +447,24 @@
       <div class="actions">
         <button type="button" class="btn primary grow" id="ac-save" value="save">บันทึก</button>
         <button class="btn" value="cancel" formnovalidate>ยกเลิก</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="dlg-sim-migration">
+    <form method="dialog" id="form-sim-migration">
+      <h2>นับชั่วโมง SIM เดิมอย่างไร?</h2>
+      <p class="muted">พบเที่ยวบิน SIM <b id="sim-mig-count">0</b> รายการที่ยังไม่ได้ระบุการนับ (ข้อมูลจากเวอร์ชันก่อน)</p>
+      <p class="muted small">เลือกแล้วระบบจะตั้งค่าให้ทุกเที่ยว SIM เดิมพร้อมกันครั้งเดียว (แก้รายเที่ยวภายหลังได้) — กติกาเดิม: เฉพาะ SP นับเป็นชั่วโมงบินจริง โดยไม่แยก Single/Multi</p>
+      <div class="sim-mig-opts" role="radiogroup" aria-label="การนับชั่วโมง SIM เดิม">
+        <label class="sim-opt"><input type="radio" name="sim-mig" value="single"> <span><b>นับเป็น Single engine</b><small>รวมเป็นชั่วโมงจริง + Single engine</small></span></label>
+        <label class="sim-opt"><input type="radio" name="sim-mig" value="multi"> <span><b>นับเป็น Multi engine</b><small>รวมเป็นชั่วโมงจริง + Multi engine</small></span></label>
+        <label class="sim-opt"><input type="radio" name="sim-mig" value="none"> <span><b>ไม่นับเป็นชั่วโมงจริง</b><small>ยังอยู่ในยอด Simulator อย่างเดียว</small></span></label>
+      </div>
+      <p id="sim-mig-error" class="error small" hidden></p>
+      <div class="actions">
+        <button type="button" class="btn primary grow" id="btn-sim-mig-save">ยืนยัน</button>
+        <button type="button" class="btn" id="btn-sim-mig-skip">ข้ามไปก่อน (ใช้กติกาเดิม)</button>
       </div>
     </form>
   </dialog>

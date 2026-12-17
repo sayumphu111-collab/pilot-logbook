@@ -105,12 +105,14 @@ const summaryXml = () => {
 };
 const summaryCell = (xml, ref) => new RegExp(`<c r="${ref}"(?:\\s[^>]*)?(?:/>|>([\\s\\S]*?)</c>)`).exec(xml)?.[0] || '';
 
-test('Summary: ชั่วโมงบินรวม (Q20) ไม่รวม SIM นอก SP แต่คอลัมน์ N ยังเป็นยอดจำลองเต็ม', () => {
-  const out = rebuildSummary(summaryXml(), DEFAULT_AIRCRAFT); // SIM อยู่แถว 12 (index 7)
-  assert.match(summaryCell(out, 'Q20'), /SUM\(O20:P20,H12\)/);
+test('Summary: ชั่วโมงบินรวม (Q20) = O20:P20 + helper legacy ของ SIM (ไม่รวม SIM ที่เลือกไม่นับ)', () => {
+  const out = rebuildSummary(summaryXml(), DEFAULT_AIRCRAFT); // SIM อยู่ slot 7 (index 7)
+  assert.match(summaryCell(out, 'Q20'), /SUM\(O20:P20,'S200'!EG24\)/);
   assert.doesNotMatch(summaryCell(out, 'Q20'), /N12|N20/);
-  assert.match(summaryCell(out, 'N12'), /'S200'!S24/); // ยอด SIM เต็มยังอยู่ใน N ตามเงื่อนไขเดิม
-  assert.match(summaryCell(out, 'H12'), /'S200'!BM24/); // SP ของ SIM (BF+7)
+  assert.match(summaryCell(out, 'N12'), /'S200'!S24/); // ยอด SIM เต็มยังอยู่ใน N
+  assert.match(summaryCell(out, 'O12'), /'S200'!DQ24/); // helper single slot 7
+  assert.match(summaryCell(out, 'P12'), /'S200'!DY24/); // helper multi slot 7
+  assert.match(summaryCell(out, 'H12'), /'S200'!BM24/); // SP ของ SIM (BF+7) แสดงแยก
   assert.match(summaryCell(out, 'D12'), /'S200'!AG24/); // CP/PI ของ SIM แสดงแยก (Z+7)
   assert.match(summaryCell(out, 'P5'), /SUM\(C5:H5\)/); // AW139 = multi → P
   assert.match(summaryCell(out, 'P6'), /SUM\(C6:H6\)/); // AW149 = multi → P
@@ -122,7 +124,7 @@ test('Summary: SIM ไม่ได้อยู่แถว 12 ก็ยังต
     { id: 's', name: 'SIM', kind: 'sim', duties: ['CP/PI', 'IP', 'SP'] },
   ];
   const out = rebuildSummary(summaryXml(), cfg); // SIM อยู่แถว 6 (index 1)
-  assert.match(summaryCell(out, 'Q20'), /SUM\(O20:P20,H6\)/);
+  assert.match(summaryCell(out, 'Q20'), /SUM\(O20:P20,'S200'!EA24\)/);
   assert.doesNotMatch(summaryCell(out, 'Q20'), /N6|N20/);
   assert.match(summaryCell(out, 'N6'), /'S200'!M24/); // N ต้องอ้าง slot จริงของ SIM (index 1 = M) ไม่ใช่ S24 ที่เป็น slot สุดท้าย
   assert.match(summaryCell(out, 'H6'), /'S200'!BG24/); // SP ของ SIM (BF+1)

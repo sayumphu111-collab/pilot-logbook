@@ -127,6 +127,15 @@ input[type="date"] { min-width: 0; -webkit-appearance: none; appearance: none; }
 }
 .chip[aria-checked="true"], .chip[aria-pressed="true"] { background: var(--primary); color: var(--on-primary); border-color: var(--primary); }
 
+/* SIM v46: ตัวเลือกการนับชั่วโมง SIM + หมายเหตุ SIM */
+.sim-box { padding: 12px 13px; border: 1.5px solid var(--line); border-radius: 14px; background: var(--surface-2); }
+.sim-box .chip { min-height: 44px; padding: 0 14px; font-size: .9rem; background: var(--surface); }
+.sim-box .chip[aria-checked="true"] { background: var(--primary); color: var(--on-primary); }
+.sim-note-field { display: block; margin-top: 12px; font-size: .86rem; font-weight: 500; color: var(--muted); }
+.sim-note-field input { background: var(--surface); }
+.sim-hint { margin: 8px 0 0; }
+input[type="hidden"] { display: none; }
+
 .conds { display: flex; flex-wrap: wrap; gap: 8px; }
 .cond { display: inline-flex; align-items: center; gap: 6px; }
 .cond input { width: 5.4em; min-height: 46px; margin: 0; text-align: center; padding-inline: 6px; }
@@ -180,6 +189,15 @@ dialog .actions { position: static; margin: 12px 0 0; padding: 0; background: no
 .tag { font-size: .72rem; font-weight: 700; padding: 1px 8px; border-radius: 6px; background: color-mix(in srgb, var(--primary) 14%, transparent); color: var(--primary); }
 .mini { font-size: .68rem; font-weight: 600; padding: 0 6px; border-radius: 5px; border: 1px solid var(--line); color: var(--muted); margin-right: 4px; }
 .f-note { display: block; margin-top: 4px; padding: 3px 8px; border-left: 3px solid var(--line); border-radius: 4px; background: var(--surface-2); font-size: .82rem; color: var(--muted); overflow-wrap: anywhere; }
+.f-note.sim-note { border-left-color: #6c7380; }
+.sim-badge { display: inline-block; font-size: .68rem; font-weight: 700; padding: 1px 7px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface-2); color: var(--muted); white-space: nowrap; }
+.sim-badge.sim-single { color: #2f7f6d; border-color: color-mix(in srgb, #2f7f6d 45%, var(--line)); }
+.sim-badge.sim-multi { color: #2c6ea6; border-color: color-mix(in srgb, #2c6ea6 45%, var(--line)); }
+.sim-badge.sim-none, .sim-badge.sim-legacy-none { color: #9b3320; border-color: color-mix(in srgb, #9b3320 40%, var(--line)); }
+.sim-badge.sim-legacy { color: #8a6a1f; border-color: color-mix(in srgb, #8a6a1f 45%, var(--line)); }
+.sim-notes { margin-top: 12px; }
+.sim-notes ul { margin: 6px 0 0; padding-left: 1.2em; font-size: .86rem; color: var(--muted); }
+.sim-notes li { margin-bottom: 6px; overflow-wrap: anywhere; }
 .flight[data-type="AW139"] { --t: #2f7f6d; } .flight[data-type="AW149"] { --t: #2c6ea6; }
 .flight[data-type="AS550"] { --t: #b8693a; } .flight[data-type="BELL212"] { --t: #8a5ca8; }
 .flight[data-type="UH1"] { --t: #7f8f34; } .flight[data-type="H269"] { --t: #b08a2e; }
@@ -330,6 +348,15 @@ dialog table input { min-height: 40px; padding: 6px 8px; margin: 0; min-width: 6
 .ac-duty-list input { width: 16px; height: 16px; accent-color: var(--accent); }
 .ac-tools { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 4px; }
 .ac-tools .btn { min-height: 44px; padding: 0 14px; font-size: .9rem; }
+
+/* ============ dialog ถามการนับ SIM เดิม (ครั้งเดียว) ============ */
+.sim-mig-opts { display: grid; gap: 8px; margin: 12px 0 8px; }
+.sim-opt { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; border: 1.5px solid var(--line); border-radius: 12px; background: var(--surface-2); cursor: pointer; font-size: .92rem; }
+.sim-opt input { width: 18px; height: 18px; min-height: 0; margin: 2px 0 0; padding: 0; flex: none; accent-color: var(--primary); }
+.sim-opt span { display: block; }
+.sim-opt b { display: block; }
+.sim-opt small { display: block; color: var(--muted); font-size: .8rem; }
+.sim-opt:has(input:checked) { border-color: var(--primary); background: color-mix(in srgb, var(--primary) 9%, var(--surface)); }
 
 /* ============ iPad / จอกว้าง: แถบเมนูด้านข้าง ============ */
 @media (min-width: 820px) {

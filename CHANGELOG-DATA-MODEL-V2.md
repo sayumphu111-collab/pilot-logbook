@@ -77,6 +77,6 @@
 
 ## ประวัติการพัฒนา (ย่อ)
 
-- Data Model v2 เบื้องต้น: 14/14 → 19/19 → 33/33 → 37/37 → 41/41 → 44/44 → 48/48 → 51/51 → 63/63 → 65/65 → 71/71 → 73/73 → **75/75** ตามลำดับแพตช์
-- Dynamic Aircraft Summary เดิม aggregate ด้วยชื่อ/จำกัด 8 ช่อง → ปัจจุบันใช้ ID, hidden `DE:DF:DG` และรองรับ Aircraft/Duty เกินแม่แบบเดิม
-- Excel Summary เดิมให้ SIM เข้า C:H ทุก Duty → ปัจจุบันแยก Duty, หักแถว SIM ออกจากยอดรวม และให้ `Q20` เป็นชั่วโมงบินจริงตามโมเดล `SP`
+- Data Model v2 เบื้องต้น: 14/14 → 19/19 → 33/33 → 37/37 → 41/41 → 44/44 → 48/48 → 51/51 → 63/63 → 65/65 → 71/71 → 73/73 → **75/75 + 11 new (v46)** ตามลำดับแพตช์
+- Dynamic Aircraft Summary เดิม aggregate ด้วยชื่อ/จำกัด 8 ช่อง → ปัจจุบันใช้ ID, hidden `DE:DF:DG` และรองรับ Aircraft/Duty เกินแม่แบบเดิม; เพิ่มฟีเจอร์ SIM: `simCount` (none/single/multi) และ `simNote` พร้อมแสดงในแอป + Excel comment; `isRealFlight` ควบคุมการนับชั่วโมงจริง/legacy SP
+- Excel Summary เดิมให้ SIM เข้า C:H ทุก Duty → ปัจจุบันแยก Duty, หักแถว SIM ออกจากยอดรวม และให้ `Q20 = SUM(O20:P20,legacy refs)`; `N` ของแถว SIM อ้าง slot จริงของแบบ (`'S200'!{L+slot}24`); เพิ่มคอลัมน์ helper ซ่อน `DJ:EG` สะสม single/multi/legacy

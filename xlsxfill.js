@@ -2,7 +2,7 @@
 // แก้เฉพาะค่าในช่องข้อมูล สูตร/สี/เส้น/dropdown ของต้นฉบับอยู่ครบ ไม่ใช้ DOM จึงทดสอบด้วย Node ได้
 import {
   AIRCRAFT, CONDS, DUTIES, PAGE_SIZE, addTotals, getAircraft, isDefaultAircraft,
-  isRealFlight, isValidHourIncrement, num, parseDateText, resolveAircraft,
+  isRealFlight, isSimFlight, isValidHourIncrement, normalizeSimCount, num, parseDateText, resolveAircraft, simCountOf,
 } from './logic.js';
 
 export const MAX_PAGES = 200;
@@ -21,6 +21,15 @@ export function colLetters(n) {
   while (n > 0) { const r = (n - 1) % 26; s = String.fromCharCode(65 + r) + s; n = Math.floor((n - 1) / 26); }
   return s;
 }
+
+// Hidden export helpers: DE=aircraftId, DF=valid marker, DG=logged hours, DH=sim count code, DI=sim note
+// Helper cumulative totals per aircraft slot (0..7) on hidden columns DJ:EG:
+// DJ:DQ = SIM counted single, DR:DY = SIM counted multi, DZ:EG = legacy SIM SP / opening SP (counted real but uncategorized)
+const SIM_SINGLE_BASE = colNum('DJ');
+const SIM_MULTI_BASE = colNum('DR');
+const SIM_LEGACY_BASE = colNum('DZ');
+export const simHelperCol = (kind, slot) => colLetters((kind === 'single' ? SIM_SINGLE_BASE : kind === 'multi' ? SIM_MULTI_BASE : SIM_LEGACY_BASE) + slot);
+export const simHiddenMaxCol = simHelperCol('legacy', 7); // EG
 
 const CELL_MAX = 30000; // Excel รับข้อความในเซลล์ได้ไม่เกิน 32,767 ตัวอักษร
 const xmlEsc = (s) => String(s).slice(0, CELL_MAX).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '');
@@ -103,14 +112,19 @@ export function pageValues(page, aircraft = []) {
     if (f.dest) v[`F${r}`] = f.dest;
     if (f.mission) v[`G${r}`] = f.mission;
     if (f.duty) v[`H${r}`] = f.duty;
-    // I = ชั่วโมงบินจริง (SIM นอก SP ไม่นับเข้า page/last/forward/Q)
+    // I = ชั่วโมงบินจริง (SIM จะนับเมื่อผู้ใช้เลือก single/multi; legacy SP นับจริง)
     v[`I${r}`] = isRealFlight(f, idx) ? num(f.hours) : 0;
     // Hidden export helpers: DE=stable Aircraft ID, DF=valid 0.1-hour marker,
-    // DG=ชั่วโมงที่กรอกทั้งหมด (ใช้ดึงยอด SIM ในชีต S4:S21 แทน I)
+    // DG=ชั่วโมงที่กรอกทั้งหมด, DH=sim count code, DI=sim note
     const matchedAircraft = resolveAircraft(f, idx);
     v[`DE${r}`] = matchedAircraft?.id || f.aircraftId || '';
     v[`DF${r}`] = isValidHourIncrement(f.hours) ? 1 : 0;
     v[`DG${r}`] = num(f.hours);
+    if (matchedAircraft?.kind === 'sim') {
+      const explicit = simCountOf(f);
+      v[`DH${r}`] = explicit === 'single' ? 1 : explicit === 'multi' ? 2 : explicit === 'none' ? 0 : (String(f.duty || '').trim().toUpperCase() === 'SP' ? 3 : 0);
+      if (f.simNote) v[`DI${r}`] = String(f.simNote).slice(0, 500);
+    }
     for (const c of CONDS) if (num(f[c.key]) > 0) v[`${COND_COL[c.key]}${r}`] = num(f[c.key]);
     if (f.note) v[`BP${r}`] = f.note;
   });
@@ -167,6 +181,11 @@ export function openingValues(o, aircraft = null) {
     for (let i = 0; i < count; i++) put(colLetters(colNum(start) + i), val(list[i], duty));
   }
   for (const [slot, col] of Object.entries(SOLO_COLS)) put(col, val(list[Number(slot)], 'SOLO'));
+  // Opening SIM SP ยังนับเป็นชั่วโมงบินจริงตามกติกา legacy → เก็บใน helper แยกเพื่อให้ Summary Q20 ตรงกับแอป
+  for (let k = 0; k < 8; k++) {
+    const a = list[k];
+    v[`${simHelperCol('legacy', k)}23`] = a?.kind === 'sim' ? val(a, 'SP') : 0;
+  }
   return v;
 }
 
@@ -307,6 +326,19 @@ export function retargetSimHoursColumn(xml) {
   return xml.replace(re, (m, a, body, z) => a + body.replace(/\$I4\b/g, '$DG4') + z);
 }
 
+// SIM อยู่ slot ใดก็ได้ (ไม่จำเป็นต้อง slot สุดท้าย) → เปลี่ยน I ของ slot SIM เป็น DG ทุกแถวข้อมูล
+export function retargetSimHoursColumns(xml, aircraft = null) {
+  if (!Array.isArray(aircraft)) return retargetSimHoursColumn(xml);
+  const simCols = new Set(aircraft.map((a, i) => (a?.kind === 'sim' && i < 8 ? colLetters(colNum('L') + i) : null)).filter(Boolean));
+  if (!simCols.size) return xml;
+  return xml.replace(/<c r="([A-Z]+)(\d+)"([^>]*)>(<f[^>]*>)([\s\S]*?)(<\/f>)<\/c>/g, (m, col, r, attrs, fo, body, z) => {
+    const row = Number(r);
+    if (!simCols.has(col) || row < 4 || row > 21) return m;
+    const next = body.replace(new RegExp(`\\$?I${row}\\b`, 'g'), `$DG${row}`);
+    return next === body ? m : `<c r="${col}${r}"${attrs}>${fo}${next}${z}</c>`;
+  });
+}
+
 const engineFormula = (names, r) =>
   (names.length ? `IF(OR(${names.map((n) => `C${r}=${q(n)}`).join(',')}), I${r},${q('-')})` : `IF(FALSE, I${r},${q('-')})`);
 
@@ -374,7 +406,7 @@ const engineSlotRef = (slotIndex) => `'${LAST_SHEET}'!${colLetters(colNum('L') +
 
 export function rebuildSummary(xml, aircraft) {
   const simRows = [];
-  const simSpRefs = [];
+  const simSlots = [];
   for (let k = 0; k < 8; k++) {
     const r = 5 + k;
     const a = aircraft[k];
@@ -382,23 +414,23 @@ export function rebuildSummary(xml, aircraft) {
     if (a) {
       cells.B = { text: a.name };
       // SIM: แสดงชั่วโมงแยกตามทุกหน้าที่ในแถวของตัวเอง (ไม่ปนกับชั่วโมงเครื่องจริง)
-      // ยอดรวมแถว 20 จะหักแถว SIM ออกทั้งแถว; N ยังเป็นยอด SIM เต็มตามเงื่อนไขเดิม
+      // N = SIM total (ชั่วโมงที่กรอกทั้งหมด), O/P = SIM ที่ผู้ใช้เลือกนับเป็น Single/Multi ต่อเที่ยว
       const summaryDuties = a.kind === 'sim' ? DUTIES : (a.duties || []);
       const refs = summaryDuties.map((d) => ({ d, ref: dutySheetRef(d, k) })).filter((x) => x.ref);
       for (const x of refs) {
         const col = DUTY_SUMMARY_COL[x.d];
         if (col) cells[col] = { f: x.ref };
       }
-      const engineCol = a.kind === 'sim' ? 'N' : a.kind === 'single' ? 'O' : a.kind === 'multi' ? 'P' : null;
-      if (engineCol) {
-        cells[engineCol] = a.kind === 'sim'
-          ? { f: engineSlotRef(k) }
-          : { f: `SUM(C${r}:H${r})` };
-      }
       if (a.kind === 'sim') {
+        cells.N = { f: engineSlotRef(k) };
+        cells.O = { f: `'${LAST_SHEET}'!${simHelperCol('single', k)}24` };
+        cells.P = { f: `'${LAST_SHEET}'!${simHelperCol('multi', k)}24` };
         simRows.push(r);
-        // เก็บตำแหน่ง SP ของ SIM ไว้ใช้คำนวณ "ชั่วโมงบินรวม" (Q20)
-        if (cells[DUTY_SUMMARY_COL.SP]) simSpRefs.push(`${DUTY_SUMMARY_COL.SP}${r}`);
+        simSlots.push({ r, k });
+      } else if (a.kind === 'single') {
+        cells.O = { f: `SUM(C${r}:H${r})` };
+      } else if (a.kind === 'multi') {
+        cells.P = { f: `SUM(C${r}:H${r})` };
       }
     }
     // แม่แบบจัดลำดับแถว 5–12 ไม่ตรงกับ slot (5,6,4,3,2,0,1,7)
@@ -416,10 +448,15 @@ export function rebuildSummary(xml, aircraft) {
     if (col) xml = setSummaryCell(xml, `${col}20`, { f: `'${LAST_SHEET}'!${COND_COL[key]}24` });
   }
   // Q ของแต่ละแถวต้องเป็นยอด "จริง" ของแถวนั้น:
-  // เครื่องจริง = ผลรวมหน้าที่, SIM = เฉพาะ SP (แม่แบบใช้ SUM(C:H) → โชว์ยอดจำลองเต็ม)
+  // เครื่องจริง = ผลรวมหน้าที่; SIM = Single/Multi ที่เลือกนับ + legacy SP/ยอดยกมา SP
   for (let k = 0; k < 8; k++) {
     const r = 5 + k;
-    xml = setSummaryCell(xml, `Q${r}`, { f: aircraft[k]?.kind === 'sim' ? `H${r}` : `SUM(C${r}:H${r})` });
+    const sim = simSlots.find((x) => x.r === r);
+    xml = setSummaryCell(xml, `Q${r}`, {
+      f: sim
+        ? `O${r}+P${r}+'${LAST_SHEET}'!${simHelperCol('legacy', sim.k)}24`
+        : `SUM(C${r}:H${r})`,
+    });
   }
   // Q13:Q19 เป็น follower ของ shared formula เดิม → เขียนให้เป็นสูตรปกติเพื่อไม่ให้ค้าง si ที่ไม่มี master
   for (let r = 13; r <= 19; r++) xml = setSummaryCell(xml, `Q${r}`, { f: `SUM(C${r}:H${r})` });
@@ -431,10 +468,10 @@ export function rebuildSummary(xml, aircraft) {
   // N20/O20/P20 เป็นยอดรวมต่อ engine — แม่แบบฝัง <v>0</v> ไว้
   // ถ้าไม่เขียนทับ โปรแกรมที่อ่าน cached value (ไม่ recalculation) จะเห็น O/P = 0 ทั้งที่สูตรถูกต้อง
   for (const col of 'NOP') xml = setSummaryCell(xml, `${col}20`, { f: `SUM(${col}5:${col}19)` });
-  // Q20 (คอลัมน์ TOTAL = "ชั่วโมงบินรวม") = ชั่วโมงบินจริงทั้งหมด
-  // = single/multi (O20:P20) + เฉพาะ SP ของ SIM (นับเป็นชั่วโมงบินจริงตั้งแต่เป็นนักเรียน)
-  // คอลัมน์ N ของแถว SIM อ้าง slot จริงของแบบ (ดู engineSlotRef) — ยอด SIM เต็ม/logged hours ยังอยู่
-  xml = setSummaryCell(xml, 'Q20', { f: `SUM(${'O20:P20'.concat(simSpRefs.length ? `,${simSpRefs.join(',')}` : '')})` });
+  // Q20 (คอลัมน์ TOTAL = "ชั่วโมงบินรวม") = O20:P20 (รวม SIM ที่เลือก single/multi)
+  // + helper legacy ของ SIM (SIM SP ก่อน migration / ยอดยกมา SP) โดยไม่บวกซ้ำกับ O/P
+  const legacyRefs = simSlots.map((x) => `'${LAST_SHEET}'!${simHelperCol('legacy', x.k)}24`);
+  xml = setSummaryCell(xml, 'Q20', { f: `SUM(O20:P20${legacyRefs.length ? `,${legacyRefs.join(',')}` : ''})` });
   return xml;
 }
 
@@ -661,22 +698,56 @@ async function addDynamicSheets(io, aircraft, opening, flights) {
 }
 
 
-// Reserve hidden columns DE:DG for export-only metadata; visible logbook layout remains unchanged.
-// DE=Aircraft ID, DF=0.1-hour marker, DG=logged hours (SIM detail independent from real hours).
+// Reserve hidden columns DE:EG for export-only metadata; visible logbook layout remains unchanged.
+// DE=Aircraft ID, DF=0.1-hour marker, DG=logged hours, DH=sim count code, DI=sim note
+// DJ:EG = helper cumulative totals for SIM single/multi/legacy per aircraft slot.
 export function addHiddenExportColumns(xml) {
   xml = xml.replace(/(<dimension\b[^>]*\bref="[A-Z]+\d+:)([A-Z]+)(\d+)("[^>]*\/>)/, (m, a, lastCol, row, z) => {
     const current = colNum(lastCol);
-    return a + colLetters(Math.max(current, colNum('DG'))) + row + z;
+    return a + colLetters(Math.max(current, colNum(simHiddenMaxCol))) + row + z;
   });
-  const colXml = '<col min="109" max="111" width="0" hidden="1" customWidth="1"/>';
+  const colXml = `<col min="109" max="${colNum(simHiddenMaxCol)}" width="0" hidden="1" customWidth="1"/>`;
   if (/<cols>[\s\S]*?<\/cols>/.test(xml)) {
-    if (!/<col\b[^>]*\bmin="109"[^>]*\bmax="111"[^>]*\bhidden="1"/.test(xml)) {
+    if (!new RegExp(`<col\\b[^>]*\\bmin="109"[^>]*\\bmax="${colNum(simHiddenMaxCol)}"[^>]*\\bhidden="1"`).test(xml)) {
       xml = xml.replace('</cols>', `${colXml}</cols>`);
     }
   } else {
     xml = xml.replace(/<sheetFormatPr\b[^>]*\/>/, (m) => `${m}<cols>${colXml}</cols>`);
   }
   return xml;
+}
+
+// เพิ่มคอลัมน์ตัวช่วย SIM (DJ:EG) ทุกชีต S: row 23 = ยอดยกมาชีตก่อนหน้า (S1 เป็นค่า opening),
+// row 4–21 = สะสมตาม slot/duty + ค่าที่ตรงเงื่อนไข, row 22/24 = ผลต่าง/ยอดสะสมส่งต่อ
+export function addSimHelperColumns(xml, sheetNo, aircraft = []) {
+  const helperDefs = [];
+  for (let k = 0; k < 8; k++) {
+    const name = aircraft[k]?.name || UNUSED;
+    helperDefs.push({ col: simHelperCol('single', k), code: 1, name });
+    helperDefs.push({ col: simHelperCol('multi', k), code: 2, name });
+    helperDefs.push({ col: simHelperCol('legacy', k), code: 3, name });
+  }
+  // Excel ต้องการให้ลำดับ <c> ใน row เรียงตามคอลัมน์จากซ้ายไปขวา (DJ..DQ, DR..DY, DZ..EG)
+  helperDefs.sort((a, b) => colNum(a.col) - colNum(b.col));
+  const cellsFor = (row) => helperDefs.map(({ col, code, name }) => {
+    if (row >= 4 && row <= 21) {
+      const prev = row === 4 ? 23 : row - 1;
+      const f = `IF(AND(C${row}=${q(name)},$DH${row}=${code}),I${row}+${col}${prev},${col}${prev})`;
+      return `<c r="${col}${row}"><f>${xmlEsc(f)}</f></c>`;
+    }
+    if (row === 22) return `<c r="${col}22"><f>${col}21-${col}23</f></c>`;
+    if (row === 23) {
+      if (Number(sheetNo) === 1) return `<c r="${col}23"><v>0</v></c>`;
+      return `<c r="${col}23"><f>'S${Number(sheetNo) - 1}'!${col}24</f></c>`;
+    }
+    if (row === 24) return `<c r="${col}24"><f>${col}22+${col}23</f></c>`;
+    return '';
+  }).join('');
+  return xml.replace(/<row\b([^>]*)>([\s\S]*?)<\/row>/g, (m, attrs, inner) => {
+    const rowNo = Number(/\br="(\d+)"/.exec(attrs)?.[1]);
+    if (rowNo < 4 || rowNo > 24) return m;
+    return `<row${attrs}>${inner}${cellsFor(rowNo)}</row>`;
+  });
 }
 
 // ---------- รวมทั้งหมด ----------
@@ -724,6 +795,72 @@ async function syncPackageMetadata(io) {
   } catch { /* ไม่มี sharedStrings.xml ก็ข้าม */ }
 }
 
+// ---------- Excel comment: หมายเหตุชั่วโมง SIM ที่ Summary!N20 ----------
+export function simCommentText(flights = [], aircraft = []) {
+  const idx = {
+    byId: new Map((aircraft || []).map((a) => [a.id, a])),
+    byName: new Map((aircraft || []).map((a) => [a.name, a])),
+  };
+  const modeLabel = (f) => {
+    const c = simCountOf(f);
+    if (c === 'single') return 'นับเป็น Single engine';
+    if (c === 'multi') return 'นับเป็น Multi engine';
+    if (c === 'none') return 'ไม่นับเป็นชั่วโมงจริง';
+    return String(f.duty || '').toUpperCase() === 'SP' ? 'นับจริงตามกติกาเดิม (SP)' : 'ไม่นับ (กติกาเดิม)';
+  };
+  const lines = [];
+  for (const f of flights || []) {
+    const a = resolveAircraft(f, idx);
+    if (a?.kind !== 'sim') continue;
+    const note = String(f.simNote ?? '').trim();
+    if (!note) continue;
+    const hrs = Number.isFinite(Number(f.hours)) ? Number(f.hours).toFixed(1) : String(f.hours ?? '');
+    lines.push(`- ${f.date || ''} ${f.type || a.name || 'SIM'} ${f.duty || ''} ${hrs} ชม. [${modeLabel(f)}]: ${note}`);
+  }
+  if (!lines.length) return '';
+  const head = `หมายเหตุชั่วโมง SIM (Pilot Logbook) — ${lines.length} รายการ`;
+  return `${head}\n${lines.join('\n')}`.slice(0, 30000);
+}
+
+function vmlCommentShape() {
+  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<xml xmlns:ns0="urn:schemas-microsoft-com:office:office" xmlns:ns1="urn:schemas-microsoft-com:vml" xmlns:ns2="urn:schemas-microsoft-com:office:excel"><ns0:shapelayout ns1:ext="edit"><ns0:idmap ns1:ext="edit" data="1"/></ns0:shapelayout><ns1:shapetype id="_x0000_t202" coordsize="21600,21600" ns0:spt="202" path="m,l,21600r21600,l21600,xe"><ns1:stroke joinstyle="miter"/><ns1:path gradientshapeok="t" ns0:connecttype="rect"/></ns1:shapetype><ns1:shape type="#_x0000_t202" style="position:absolute;margin-left:59.25pt;margin-top:1.5pt;width:200px;height:120px;z-index:1;visibility:hidden" fillcolor="#ffffe1" ns0:insetmode="auto" id="_x0000_s1025"><ns1:fill color2="#ffffe1"/><ns1:shadow color="black" obscured="t"/><ns1:path ns0:connecttype="none"/><ns1:textbox style="mso-direction-alt:auto"><div style="text-align:left"/></ns1:textbox><ns2:ClientData ObjectType="Note"><ns2:MoveWithCells/><ns2:SizeWithCells/><ns2:AutoFill>False</ns2:AutoFill><ns2:Row>19</ns2:Row><ns2:Column>13</ns2:Column></ns2:ClientData></ns1:shape></xml>`;
+}
+
+async function writeSimComment(io, paths, flights, aircraft) {
+  const text = simCommentText(flights, aircraft);
+  if (!text || !paths?.Summary) return;
+  const { getText, setText } = io;
+  const summaryPath = paths.Summary;
+  let sheetXml = await getText(summaryPath);
+  if (/<legacyDrawing\b/.test(sheetXml)) return;
+  const relsPath = summaryPath.replace(/^(.+\/)([^/]+)$/, '$1_rels/$2.rels');
+  let relsXml = '';
+  try { relsXml = await getText(relsPath); } catch { /* ยังไม่มี rels */ }
+  const usedIds = new Set([...relsXml.matchAll(/\bId="([^"]+)"/g)].map((m) => m[1]));
+  const nextRid = () => { let n = 1; while (usedIds.has(`rId${n}`)) n++; const id = `rId${n}`; usedIds.add(id); return id; };
+  const commentRid = nextRid();
+  const vmlRid = nextRid();
+  const relHeader = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
+  const relOpen = '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">';
+  const base = relsXml || `${relHeader}${relOpen}</Relationships>`;
+  const newRels = `${base.replace('</Relationships>', '')}<Relationship Id="${commentRid}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments" Target="/xl/comments1.xml"/><Relationship Id="${vmlRid}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/vmlDrawing" Target="/xl/drawings/vmlDrawing1.vml"/></Relationships>`;
+  setText(relsPath, newRels);
+  sheetXml = sheetXml.replace('</worksheet>', `<legacyDrawing r:id="${vmlRid}"/></worksheet>`);
+  setText(summaryPath, sheetXml);
+  setText('xl/comments1.xml', `${relHeader}<comments xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><authors><author>Pilot Logbook</author></authors><commentList><comment ref="N20" authorId="0" shapeId="0"><text><t xml:space="preserve">${xmlEsc(text)}</t></text></comment></commentList></comments>`);
+  setText('xl/drawings/vmlDrawing1.vml', vmlCommentShape());
+  const ct = await getText('[Content_Types].xml');
+  let nextCt = ct;
+  if (!/<Default\b[^>]*\bExtension="vml"/i.test(nextCt)) {
+    nextCt = nextCt.replace('</Types>', '<Default Extension="vml" ContentType="application/vnd.openxmlformats-officedocument.vmlDrawing"/></Types>');
+  }
+  if (!/PartName="\/xl\/comments1\.xml"/i.test(nextCt)) {
+    nextCt = nextCt.replace('</Types>', '<Override PartName="/xl/comments1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.comments+xml"/></Types>');
+  }
+  setText('[Content_Types].xml', nextCt);
+}
+
 export async function fillWorkbook(io, pages, opening, aircraft = null, flights = []) {
   const { getText, setText } = io;
   if (pages.length > MAX_PAGES) {
@@ -743,7 +880,12 @@ export async function fillWorkbook(io, pages, opening, aircraft = null, flights 
     const path = paths[`S${n}`];
     if (!path) continue;
     sSheetPaths.push(path);
-    setText(path, addHiddenExportColumns(retargetHoursValidation(retargetSimHoursColumn(await getText(path)))));
+    let x = await getText(path);
+    x = retargetSimHoursColumns(x, effectiveAircraft);
+    x = retargetHoursValidation(x);
+    x = addHiddenExportColumns(x);
+    x = addSimHelperColumns(x, n, effectiveAircraft);
+    setText(path, x);
   }
   for (const p of pages) {
     const path = paths[`S${p.n}`];
@@ -757,6 +899,7 @@ export async function fillWorkbook(io, pages, opening, aircraft = null, flights 
     const path = paths.S1;
     setText(path, fillSheetXml(await getText(path), openingValues(opening, effectiveAircraft)));
   }
+  await writeSimComment(io, paths, flights, effectiveAircraft);
   await centerS1S200(io, sSheetPaths);
   if (aircraft) await addDynamicSheets(io, aircraft, opening, flights);
   await syncPackageMetadata(io);

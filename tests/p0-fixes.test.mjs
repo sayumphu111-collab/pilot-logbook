@@ -82,9 +82,11 @@ test('P0-4: legacy Summary maps SIM/SINGLE/MULTI to N/O/P and remaps conditions 
   assert.match(cell('K20'), /'S200'!T24/);
   assert.match(cell('L20'), /'S200'!W24/);
   assert.match(cell('M20'), /'S200'!X24/);
-  // Q ต่อแถว: เครื่องจริง = ผลรวม duty, SIM = เฉพาะ SP
+  // Q ต่อแถว: เครื่องจริง = ผลรวม duty, SIM = Single/Multi ที่เลือกนับ (helper) + legacy SP (helper)
   assert.match(cell('Q5'), /SUM\(C5:H5\)/);
-  assert.match(cell('Q7'), /<f>H7<\/f>/);
+  assert.match(cell('O7'), /'S200'!DL24/); // helper SIM single slot 2 (DJ+2)
+  assert.match(cell('P7'), /'S200'!DT24/); // helper SIM multi slot 2 (DR+2)
+  assert.match(cell('Q7'), /O7\+P7\+'S200'!EB24/); // legacy helper slot 2 (DZ+2)
 });
 
 test('P1-SIM: SIM แสดงทุกหน้าที่แยกต่างหากใน Summary', () => {
@@ -107,6 +109,6 @@ test('P1-SIM: SIM แสดงทุกหน้าที่แยกต่า�
   assert.match(cell('I7'), /'S200'!CI24/);
   assert.match(cell('K7'), /'S200'!BS24/);
   assert.match(cell('M7'), /'S200'!CY24/);
-  // Q ของแถว SIM = SP เท่านั้น ไม่ใช่ SUM(C:H)
-  assert.match(cell('Q7'), /<f>H7<\/f>/);
+  // Q ของแถว SIM = Single/Multi ที่เลือกนับ + legacy SP (helper) ไม่ใช่ SUM(C:H)
+  assert.match(cell('Q7'), /O7\+P7\+'S200'!EB24/);
 });
