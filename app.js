@@ -214,9 +214,9 @@ function isSimFormType(typeName) {
 function syncSimBox() {
   const box = $('#sim-box');
   if (!box) return;
-  const sim = isSimFormType($('#f-type')?.value || '');
-  box.hidden = !sim;
-  const val = sim ? ($('#f-sim-count').value || '') : '';
+  // โชว์ชิป SIM ตลอดทุกครั้ง ไม่ขึ้นกับประเภทเครื่องบิน
+  box.hidden = false;
+  const val = $('#f-sim-count').value || '';
   $('#chips-sim').querySelectorAll('.sim-chip').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.sim === val)));
 }
 
