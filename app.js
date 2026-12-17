@@ -258,6 +258,8 @@ function initForm() {
     $('#f-sim-count').value = b.dataset.sim || '';
     syncSimBox();
   });
+  syncSimBox(); // เพิ่ม: เช็คสถานะ SIM เริ่มต้นให้แสดง/ซ่อนพร้อมกับโหลดฟอร์ม
+  });
   $('#chips-mission').addEventListener('click', (e) => {
     const b = e.target.closest('.chip');
     if (!b) return;
