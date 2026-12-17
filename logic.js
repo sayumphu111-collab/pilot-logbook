@@ -836,18 +836,28 @@ export function sanitizeOpening(o, aircraftList = null) {
   else t.sim = Object.entries(t.byTypeDuty).reduce((s, [k, v]) => idx.byId.get(String(k).split('|')[0])?.kind === 'sim' ? s + v : s, 0);
   const simSp = Object.entries(t.byAircraftDuty).reduce((s, [id, duties]) => idx.byId.get(id)?.kind === 'sim' ? addHours(s, num(duties.SP)) : s, 0);
   const sumByType = Object.values(t.byType).reduce((s, v) => addHours(s, v), 0);
+  const simCount = normalizeSimCount(t.simCount);
+  const simTypeTotal = Object.entries(t.byType).reduce((s, [id, v]) => idx.byId.get(id)?.kind === 'sim' ? addHours(s, v) : s, 0);
   // นำเข้า Excel แล้วช่อง Single/Multi ยอดยกมาว่าง → คำนวณจากยอดตามแบบทันที (แต่ละช่องแยกกัน)
   for (const kind of ['single', 'multi']) {
-    const derived = Object.entries(t.byType).reduce((s, [id, v]) => idx.byId.get(id)?.kind === kind ? addHours(s, v) : s, 0);
+    let derived = Object.entries(t.byType).reduce((s, [id, v]) => idx.byId.get(id)?.kind === kind ? addHours(s, v) : s, 0);
+    if (simCount === kind) derived = addHours(derived, simTypeTotal); // SIM นับเป็น single/multi ตามที่เลือก
     if (derived <= 0) continue;
     const scalar = num(t[kind]);
     if (scalar > derived + 1e-8) continue; // สันนิษฐานว่ามีแบบที่ 9+ → คงยอดรวมเดิมไว้
     if (scalar > 0 && Math.abs(scalar - derived) > 1e-8) conflict(`byType.${kind}`, scalar, derived);
     t[kind] = derived;
   }
-  // I23 ว่างแต่มี duty slot → derive ชั่วโมงจริง (หัก SIM ที่ไม่ใช่ SP)
+  // I23 ว่างแต่มี duty slot → derive ชั่วโมงจริง (หัก SIM ที่ไม่นับจริง)
+  let simReal = simSp; // legacy: นับเฉพาะ SIM SP
+  if (simCount === 'single' || simCount === 'multi') simReal = t.sim;
+  else if (simCount === 'none') simReal = 0;
   if (!t.hours && sumByType > 0) {
-    t.hours = Math.round(Math.max(0, sumByType - Math.max(0, t.sim - simSp)) * 10) / 10;
+    t.hours = Math.round(Math.max(0, sumByType - Math.max(0, t.sim - simReal)) * 10) / 10;
+  } else if (simCount === 'single' || simCount === 'multi') {
+    t.hours = Math.max(num(t.hours), Math.round(Math.max(0, sumByType - Math.max(0, t.sim - simReal)) * 10) / 10);
+  } else if (simCount === 'none') {
+    t.hours = Math.min(num(t.hours) || 0, Math.round(Math.max(0, sumByType - t.sim) * 10) / 10);
   }
   // loggedHours ต้องมากกว่าหรือเท่าชั่วโมงจริง/ยอดที่กรอกทุกช่องเสมอ
   t.loggedHours = Math.max(t.loggedHours, t.hours, sumByType);
@@ -955,21 +965,40 @@ export function mergeOpeningEdits(prev, edits, aircraftList = null) {
   }
 
   const sumTypes = round(Object.values(t.byType).reduce((s, v) => addHours(s, v), 0));
-  const simReal = round(Object.entries(t.byAircraftDuty).reduce((s, [id, duties]) =>
+  const simSp = round(Object.entries(t.byAircraftDuty).reduce((s, [id, duties]) =>
     idx.byId.get(id)?.kind === 'sim' ? addHours(s, num(duties.SP)) : s, 0));
   t.sim = round(Object.entries(t.byType).reduce((s, [id, v]) => idx.byId.get(id)?.kind === 'sim' ? addHours(s, v) : s, 0));
-  const simNonSp = Math.max(0, round(t.sim - simReal));
+  const simCount = normalizeSimCount(t.simCount);
+  // simCount: single/multi = นับ SIM ทั้งหมดเป็นชั่วโมงจริง, none = ไม่นับ, ไม่ระบุ = legacy (นับเฉพาะ SP)
+  let simReal = simSp;
+  if (simCount === 'single' || simCount === 'multi') simReal = t.sim;
+  else if (simCount === 'none') simReal = 0;
+  const simNonCounted = Math.max(0, round(t.sim - simReal));
   const hasDutyEdits = (edits?.duties || []).some((e) => e.id && e.duty && num(e.hours) > 0);
   // ตาราง duty คือแหล่งความจริง → ปรับ hours ตามที่แก้ (ห้ามปล่อย scalar เก่าค้าง)
-  if (hasDutyEdits) t.hours = Math.max(0, round(sumTypes - simNonSp));
-  if (!t.hours) t.hours = Math.max(0, round(sumTypes - simNonSp));
-  t.loggedHours = Math.max(round(num(general.loggedHours)), round(t.hours + simNonSp));
+  if (hasDutyEdits) t.hours = Math.max(0, round(sumTypes - simNonCounted));
+  if (!t.hours) t.hours = Math.max(0, round(sumTypes - simNonCounted));
+  t.loggedHours = Math.max(round(num(general.loggedHours)), round(t.hours + simNonCounted));
   if (!t.single && !t.multi) {
     for (const [id, v] of Object.entries(t.byType)) {
       const kind = idx.byId.get(id)?.kind;
       if (kind === 'single') t.single = addHours(t.single, v);
       if (kind === 'multi') t.multi = addHours(t.multi, v);
     }
+  }
+  // ถ้าเลือกให้นับ SIM เป็น single/multi ให้รวมยอด SIM เข้า bucket และชั่วโมงจริงด้วย (เมื่อยังไม่ได้กรอกแยกเอง)
+  if ((simCount === 'single' || simCount === 'multi') && t.sim > 0) {
+    const simAsKind = Object.entries(t.byType).reduce((s, [id, v]) => idx.byId.get(id)?.kind === 'sim' ? addHours(s, v) : s, 0);
+    if (simAsKind > 0) {
+      if (simCount === 'single') {
+        if (!(num(general.single) > 0)) t.single = addHours(t.single, simAsKind);
+      } else {
+        if (!(num(general.multi) > 0)) t.multi = addHours(t.multi, simAsKind);
+      }
+      t.hours = Math.max(t.hours, round(sumTypes));
+    }
+  } else if (simCount === 'none' && t.sim > 0) {
+    t.hours = Math.max(0, round(sumTypes - t.sim));
   }
   if (invalid.length) t._dataIssues = invalid;
   return sanitizeOpening(t, list);
