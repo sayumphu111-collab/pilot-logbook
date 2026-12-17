@@ -809,9 +809,29 @@ function openOpeningDialog() {
     <tbody>${L.AIRCRAFT.map((ty) => { const a = L.aircraftByName(ty); const key = a?.id || ty; return `<tr><td>${esc(ty)}</td>${L.CONDS.map((c) => { const v = o.byAircraftCondition?.[key]?.[c.key] ?? o.byTypeCondition?.[`${key}|${c.key}`] ?? o.byTypeCondition?.[`${ty}|${c.key}`]; return `<td><input type="number" step="0.1" min="0" inputmode="decimal" data-c="${esc(ty)}|${c.key}" value="${val(v)}"></td>`; }).join('')}</tr>`; }).join('')}</tbody></table></div>${unmappedNote}${hiddenNote}
     <div class="sect">ยอดรวมอื่น ๆ <span class="muted small">(เว้นว่างให้คำนวณอัตโนมัติ: รวม/Single/Multi; สภาพการบินคำนวณจากตารางด้านบนถ้ากรอก)</span></div>
     <div class="grid2">${GENERAL.map(([k, label]) => `<label>${label}<input type="number" step="0.1" min="0" inputmode="decimal" data-g="${k}" value="${val(o[k])}"></label>`).join('')}</div>
+
+    <div class="sect">การนับชั่วโมง SIM</div>
+    <div class="sim-chip-group" id="sim-chip-group-opening">
+      <label class="sim-chip selected" data-sim="single">นับเป็น Single engine</label>
+      <label class="sim-chip" data-sim="multi">นับเป็น Multi engine</label>
+      <label class="sim-chip" data-sim="none">ไม่นับ</label>
+    </div>
+    <input type="hidden" id="f-sim-count-opening" name="simCount" value="single">
+    <input type="text" id="f-sim-note-opening" class="sim-note-field" maxlength="500" placeholder="หมายเหตุชั่วโมง SIM">
+
     <label class="field">หมายเหตุยอดยกมา <small class="muted">(แสดงที่หน้าสรุปในแอป ไม่เปลี่ยนยอดตัวเลข ไม่ได้ส่งออก Excel)</small>
       <input id="opening-note" type="text" maxlength="500" value="${esc(o.note || '')}" placeholder="เช่น ยอด Single engine รวมชั่วโมง SIM ตอนเรียนศิษย์การบินแล้ว">
     </label>`;
+  // --- เหมือนฟอร์มเพิ่มเที่ยวบิน ให้เลือกนับ SIM ---
+  const simChips = document.querySelectorAll('#sim-chip-group-opening .sim-chip');
+  simChips.forEach((chip) => {
+    chip.addEventListener('click', function() {
+      simChips.forEach((c) => c.classList.remove('selected'));
+      this.classList.add('selected');
+      document.querySelector('#f-sim-count-opening').value = this.dataset.sim;
+    });
+  });
+
   $('#dlg-opening').returnValue = '';
   $('#dlg-opening').showModal();
 }
@@ -821,7 +841,13 @@ function saveOpeningFromDialog() {
   const invalid = inputs.find((inp) => inp.value !== '' && !L.isValidHourIncrement(L.num(inp.value), { allowZero: true }));
   if (invalid) { toast('ยอดยกมาต้องใช้ทศนิยม 1 ตำแหน่ง เช่น 12.3 ชั่วโมง', 5000); invalid.focus(); return false; }
 
-  const edits = { duties: [], conditions: [], general: { note: document.querySelector('#opening-note')?.value.trim() || '' } };
+  // 1. อ่านค่าชิป SIM ที่เลือก
+  const selectedSimChip = document.querySelector('#sim-chip-group-opening .selected');
+  const simCountValue = selectedSimChip ? selectedSimChip.dataset.sim : 'single';
+  const simNoteValue = document.querySelector('#f-sim-note-opening')?.value.trim() || '';
+
+  const edits = { duties: [], conditions: [], general: { note: document.querySelector('#opening-note')?.value.trim() || '', simCount: simCountValue, simNote: simNoteValue } };
+
   // รวมช่อง disabled ด้วย เพราะตารางยังโชว์ค่าอยู่ → ต้องคงไว้ไม่ให้หายตอนบันทึก
   for (const inp of document.querySelectorAll('#opening-fields [data-k]')) {
     const v = L.num(inp.value);
